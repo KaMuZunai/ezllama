@@ -260,6 +260,7 @@ def main() -> None:
     ap.add_argument("--parent-pid", type=int, default=0, help="stop when this process is gone (the app)")
     ap.add_argument("--print-config", action="store_true", help="write the config, print it and stop")
     a = ap.parse_args()
+    a.model_dir, a.run_dir = a.model_dir.resolve(), a.run_dir.resolve()   # the config's paths must not depend on the cwd
 
     status("Checking this PC")
     try:

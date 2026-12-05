@@ -123,7 +123,7 @@ def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--model-dir", required=True, type=Path)
     a = ap.parse_args()
-    root: Path = a.model_dir
+    root: Path = a.model_dir.resolve()
     gg = root / "gguf"
     shard1 = one(gg, "Qwen4-35B-A3B-*-00001-of-00002.gguf", "the model")
     shard2 = one(gg, "Qwen4-35B-A3B-*-00002-of-00002.gguf", "the n-gram table")
