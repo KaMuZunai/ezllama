@@ -204,6 +204,14 @@ pub fn run() {
         return;
     }
 
+    // Linux: WebKitGTK's DMA-BUF renderer ends the app on Wayland with NVIDIA's driver ("Error 71 (Protocol
+    // error) dispatching to Wayland display"), and an NVIDIA card is what this app is for.
+    #[cfg(target_os = "linux")]
+    if std::env::var_os("WEBKIT_DISABLE_DMABUF_RENDERER").is_none() {
+        // no other thread exists yet
+        unsafe { std::env::set_var("WEBKIT_DISABLE_DMABUF_RENDERER", "1") };
+    }
+
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| tray::show_main(app)))
         .plugin(tauri_plugin_autostart::init(tauri_plugin_autostart::MacosLauncher::LaunchAgent, Some(vec!["--hidden"])))
