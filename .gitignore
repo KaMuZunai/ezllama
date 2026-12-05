@@ -1,0 +1,13 @@
+# never commit the access token
+.secret
+*.secret
+
+node_modules/
+dist/
+target/
+__pycache__/
+*.pyc
+/app/src-tauri/gen/schemas/
+/build/
+/out/
+.DS_Store

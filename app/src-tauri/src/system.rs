@@ -1,0 +1,138 @@
+//! What this PC has: the graphics card (asked from nvidia-smi, which every NVIDIA driver installs), RAM, disk.
+use serde::Serialize;
+use std::path::Path;
+use std::process::Command;
+use sysinfo::{Disks, System};
+
+use crate::paths;
+
+pub const MIN_VRAM_MB: u64 = 11_000;
+pub const MIN_RAM_MB: u64 = 22_000;
+
+#[derive(Serialize, Clone, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct SystemInfo {
+    pub gpu_name: Option<String>,
+    pub vram_mb: u64,
+    pub driver: Option<String>,
+    pub ram_mb: u64,
+    pub cpu: String,
+    pub disk_free_gb: f64,
+    pub data_dir: String,
+    pub os: String,
+    pub problems: Vec<String>,
+    pub warnings: Vec<String>,
+}
+
+/// A console program run without a console window flashing up (Windows).
+pub fn quiet(program: &str) -> Command {
+    #[allow(unused_mut)]
+    let mut c = Command::new(program);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        c.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+    }
+    c
+}
+
+fn nvidia_smi(query: &str) -> Option<Vec<Vec<String>>> {
+    let out = quiet("nvidia-smi")
+        .args([&format!("--query-gpu={query}"), "--format=csv,noheader,nounits"])
+        .output()
+        .ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    let text = String::from_utf8_lossy(&out.stdout);
+    let rows: Vec<Vec<String>> = text
+        .lines()
+        .filter(|l| !l.trim().is_empty())
+        .map(|l| l.split(',').map(|c| c.trim().to_string()).collect())
+        .collect();
+    if rows.is_empty() { None } else { Some(rows) }
+}
+
+/// (index, name, total MiB, driver) of the card with the most memory.
+pub fn best_gpu() -> Option<(u32, String, u64, String)> {
+    let rows = nvidia_smi("index,name,memory.total,driver_version")?;
+    rows.into_iter()
+        .filter_map(|r| Some((r.first()?.parse().ok()?, r.get(1)?.clone(), r.get(2)?.parse().ok()?, r.get(3)?.clone())))
+        .max_by_key(|g: &(u32, String, u64, String)| g.2)
+}
+
+/// (used MiB, total MiB) of that card.
+pub fn gpu_memory() -> Option<(u64, u64)> {
+    let rows = nvidia_smi("memory.used,memory.total")?;
+    rows.into_iter()
+        .filter_map(|r| Some((r.first()?.parse::<u64>().ok()?, r.get(1)?.parse::<u64>().ok()?)))
+        .max_by_key(|g| g.1)
+}
+
+pub fn ram_mb() -> (u64, u64) {
+    let mut s = System::new();
+    s.refresh_memory();
+    (s.used_memory() / 1_048_576, s.total_memory() / 1_048_576)
+}
+
+pub fn disk_free_gb(dir: &Path) -> f64 {
+    // the folder may not exist yet: walk up to something that does
+    let mut p = dir.to_path_buf();
+    while !p.exists() {
+        if !p.pop() {
+            break;
+        }
+    }
+    let p = std::fs::canonicalize(&p).unwrap_or(p);
+    let disks = Disks::new_with_refreshed_list();
+    disks
+        .iter()
+        .filter(|d| p.starts_with(d.mount_point()))
+        .max_by_key(|d| d.mount_point().as_os_str().len())
+        .map(|d| d.available_space() as f64 / 1e9)
+        .unwrap_or(0.0)
+}
+
+pub fn info(disk_need_gb: u64) -> SystemInfo {
+    let mut s = System::new();
+    s.refresh_memory();
+    s.refresh_cpu_all();
+    let data = paths::data_dir();
+    let gpu = best_gpu();
+    let mut i = SystemInfo {
+        gpu_name: gpu.as_ref().map(|g| g.1.clone()),
+        vram_mb: gpu.as_ref().map(|g| g.2).unwrap_or(0),
+        driver: gpu.as_ref().map(|g| g.3.clone()),
+        ram_mb: s.total_memory() / 1_048_576,
+        cpu: s.cpus().first().map(|c| c.brand().trim().to_string()).unwrap_or_default(),
+        disk_free_gb: disk_free_gb(&data),
+        data_dir: data.to_string_lossy().into_owned(),
+        os: std::env::consts::OS.into(),
+        ..Default::default()
+    };
+    if i.gpu_name.is_none() {
+        i.problems.push(
+            "ezllama needs an NVIDIA graphics card with a current driver, and it didn't find one. If this PC has \
+             one, install the latest driver from nvidia.com/drivers and open ezllama again."
+                .into(),
+        );
+    } else if i.vram_mb < MIN_VRAM_MB {
+        i.problems.push(format!(
+            "The graphics card has {} GB of memory. The model needs a card with 12 GB or more.",
+            i.vram_mb / 1024
+        ));
+    }
+    if i.ram_mb < MIN_RAM_MB {
+        i.problems.push(format!("This PC has {} GB of RAM. The model needs 24 GB or more.", i.ram_mb / 1024));
+    } else if i.ram_mb < 30_000 {
+        i.warnings.push("With less than 32 GB of RAM, pick a smaller Memory setting after the install (128K or less).".into());
+    }
+    if i.disk_free_gb < disk_need_gb as f64 {
+        i.problems.push(format!(
+            "The install needs {disk_need_gb} GB of free space and this drive has {:.0} GB. Free some space, or choose \
+             a folder on another drive.",
+            i.disk_free_gb
+        ));
+    }
+    i
+}

@@ -1,0 +1,11 @@
+# The Python packages the engine's server and tools need; scripts/package_engine.py installs them into the
+# package's own Python.  Pinned so every build of the package carries the same ones.
+numpy==2.5.3
+jinja2==3.1.6
+regex==2026.9.10
+pyyaml==6.0.3
+tqdm==4.70.1
+pillow==12.3.0
+psutil==7.2.2
+markupsafe==3.0.3
+colorama==0.4.6; sys_platform == "win32"
