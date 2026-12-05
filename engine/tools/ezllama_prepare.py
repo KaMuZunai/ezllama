@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -60,6 +61,17 @@ def run_tool(script: str, args: list, on_line=None) -> None:
         print(line, flush=True)
     if p.wait() != 0:
         sys.exit(f"{script} failed (exit code {p.returncode})")
+
+
+def flush(path: Path) -> None:
+    """Have the OS write a file out now.  Freshly written data stays in RAM until it is on the disk, and RAM held
+    that way is not free: a model loaded right after this step found 4 GiB less than a minute later and ran at a
+    third of its speed (docs/TUNING.md)."""
+    try:
+        with open(path, "rb+") as f:
+            os.fsync(f.fileno())
+    except OSError:
+        pass
 
 
 def one(folder: Path, pattern: str, what: str) -> Path:
@@ -136,6 +148,7 @@ def main() -> None:
                 step(float(m.group(1)) / total, "Rewriting the model for the engine")
 
         run_tool("q4_canon.py", ["--gguf", shard1, "--out", canon], canon_line)
+        flush(canon)
     step(1, "Rewriting the model for the engine")
 
     # ---- 2. the pack: dense tensors, the expert index, the tokenizer
@@ -145,6 +158,7 @@ def main() -> None:
         step(0, "Indexing the model")
         run_tool("iq_pack.py", ["--gguf", canon, "--out", pack, "--compat-bf16"])
         strip_generation_tags(pack / "tokenizer" / "chat_template.jinja")
+        flush(pack / "dense.bin")
         (pack / ".done").write_text("ok\n")
     step(1, "Indexing the model")
 
@@ -156,6 +170,7 @@ def main() -> None:
         run_tool("q4_mtp_rt.py", ["--gguf", mtp, "--out", rt])
         shutil.copyfile(ENGINE / "data" / "draft_vocab.bin", rt / "draft_vocab.bin")
         (rt / "hnorm").write_text("whole\n")        # the hidden norm over all streams: more drafts accepted
+        flush(rt / "experts.bin")
         (rt / ".done").write_text("ok\n")
     step(1, "Preparing the helper for faster answers")
 

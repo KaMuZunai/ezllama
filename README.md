@@ -1,36 +1,94 @@
 # ezllama
 
-Run Qwen4 35B on a gaming PC, from one small Windows app.
+Run Qwen4 35B on a gaming PC, from one small app.
 
-ezllama installs the model, loads it onto your graphics card, and gives you a chat window and a handful of
-settings. Nothing you type leaves the PC.
+ezllama installs the model, loads it onto your graphics card, and gives you a chat window and a few settings.
+Nothing you type leaves the PC.
 
 **What it needs:** Windows 10 or 11, an NVIDIA RTX card with 16 GB of memory (12 GB works, slower), 32 GB of RAM,
 about 60 GB of free space on an SSD, and a current NVIDIA driver.
 
 ## Install
 
-1. Download **ezllama_x.y.z_x64-setup.exe** from the [latest release](https://github.com/KaMuZunai/ezllama/releases/latest) and run it.
-2. Open ezllama and press **Install**. It downloads the engine (under 1 GB) and the model (about 35 GB) and
-   prepares the model. You can pause; it carries on where it stopped.
+1. Download **ezllama_x.y.z_x64-setup.exe** from the
+   [latest release](https://github.com/KaMuZunai/ezllama/releases/latest) and run it. Windows may say it does not
+   know the app, because the installer is not signed: choose **More info**, then **Run anyway**.
+2. Open ezllama and press **Install**. It downloads the engine (under 1 GB) and the model (about 35 GB), checks
+   them, and prepares the model. You can pause; it carries on where it stopped.
 3. Press **Load model**, then open the **Chat** tab.
 
-Closing the window keeps ezllama running in the tray, next to the clock. Right-click the icon to unload the model
-or quit. Unload the model before you play: it uses nearly all of the graphics card's memory.
+Closing the window keeps ezllama running in the tray, next to the clock. Click the icon to open it again;
+right-click it to unload the model or quit.
+
+**Unload the model before you play.** A loaded model uses nearly all of the graphics card's memory.
+
+## Settings
+
+| | |
+| --- | --- |
+| **Memory** | How much of a conversation the model keeps in mind, from 16K to 1M tokens (1M is the default and the model's maximum). More memory needs more RAM. If the PC does not have enough free when the model loads, ezllama loads it with as much as fits and says so. |
+| **Creativity** | The temperature. 1.0 is what the model's makers recommend. |
+| **Thinking** | How long the model reasons before it answers: off, quick, thorough or maximum. |
+| **More options** | Reading pictures, loading the model when ezllama opens, opening ezllama when the PC starts, Top-P and Top-K, and whether other apps must send the API key. |
+
+## Using it from other apps
+
+Any app that can talk to an "OpenAI-compatible" server can use the model. The **Model** tab shows the two things
+such an app asks for, each with a Copy button:
+
+- **Address:** `http://127.0.0.1:8080/v1`
+- **API key:** made for you on the first start. **New** replaces it.
+
+By default the server accepts any key, so the one shown works and so does anything else. Turn on **Require the API
+key** under More options to accept only that key. The server listens on this PC only.
+
+Apps that use Anthropic's API can use `http://127.0.0.1:8080` (`/v1/messages`), and the Responses API is at
+`/v1/responses`. A request can limit the model's thinking with `reasoning_budget_tokens` (also read as
+`thinking_budget_tokens` or `thinking_budget`).
+
+## If something goes wrong
+
+- **"The model didn't start"** names the reason when it knows it. Usually the graphics card or the RAM was full:
+  close games and browsers and load again. **Open the log** shows the engine's own words.
+- **Answers are slow.** The model loads with less memory when RAM is short, and says so under the Load button. If it
+  is still slow, pick a smaller Memory setting and reload.
+- **The install stopped.** Open ezllama and press **Continue**. Nothing is downloaded twice.
+- Everything ezllama keeps (the model, logs, settings) is in one folder: More options, **Open folder**.
 
 ## What is in this repository
 
 | | |
 | --- | --- |
-| `app/` | The desktop app (Tauri: a Rust backend and a React window). |
-| `engine/` | The inference engine: a build of [Strata](https://github.com/Niko1221/Strata) for Qwen4-35B-A3B, its OpenAI-compatible server and the model tools. |
+| `app/` | The desktop app: a Rust backend ([Tauri](https://tauri.app)) and a React window. |
+| `engine/` | The inference engine: [Strata](https://github.com/Niko1221/Strata) built for Qwen4-35B-A3B, its server (OpenAI, Anthropic and Responses APIs) and the model tools. |
 | `scripts/` | Packaging of the engine into the zip the app downloads. |
-| `docs/` | How the engine is tuned for a 16 GB card, with the measurements. |
+| `docs/TUNING.md` | How the engine is laid out on a 16 GB card, with the measurements. |
 
 The model is [Qwen4-35B-A3B](https://huggingface.co/Qwen/Qwen4-35B-A3B) in Unsloth's
-[UD-IQ4_XS quantization](https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF).
+[UD-IQ4_XS quantization](https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF), with its MTP draft layer (faster
+answers) and image encoder. The model's n-gram table stays on the SSD and is read as needed.
+
+## Building
+
+The Windows engine package and the installer are built by GitHub Actions (`.github/workflows`): `engine.yml`
+compiles the engine with MSVC and CUDA 12.9 for RTX 30, 40 and 50 cards and attaches the package to the `engine-v1`
+release; `app.yml` builds the installer, and a tag `v*` publishes it.
+
+On Linux:
+
+```sh
+# the engine package (needs the CUDA toolkit; see the script's header)
+LLAMA_DIR=/path/to/llama.cpp scripts/build_engine_linux.sh
+
+# the app
+cd app && npm install && npm run tauri dev
+```
+
+`EZLLAMA_ENGINE_DIR=/path/to/out/ezllama-engine-linux-x64` makes the app use a local engine package instead of
+downloading one, and `EZLLAMA_DATA_DIR` moves its data folder.
 
 ## License
 
-MIT for this repository's own code (`LICENSE`); the engine is MIT, by the Strata authors (`engine/LICENSE`), and
-uses parts of llama.cpp / ggml (MIT). The model has its own license (Apache 2.0).
+MIT for this repository's own code (`LICENSE`). The engine is MIT, by the Strata authors (`engine/LICENSE`), and uses
+parts of llama.cpp / ggml (MIT). The model has its own license (Apache 2.0). The engine package also contains
+NVIDIA's CUDA runtime libraries, redistributed under the CUDA EULA.
