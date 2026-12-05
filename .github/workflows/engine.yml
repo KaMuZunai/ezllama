@@ -22,6 +22,11 @@ on:
 permissions:
   contents: write
 
+# a newer push replaces a build that is still running
+concurrency:
+  group: engine-${{ github.ref }}
+  cancel-in-progress: true
+
 env:
   LLAMA_COMMIT: 3cf03257f219afbe7334045ff7c6a06ac68c627d
   ENGINE_TAG: ${{ inputs.tag || 'engine-v1' }}

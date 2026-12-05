@@ -107,7 +107,9 @@ function StepRow({ step, n }: { step: Step; n: number }) {
     <li className={"step " + step.status}>
       <span className="n">{step.status === "done" ? "✓" : n}</span>
       <span className="t">{step.title}</span>
-      <span className="d">{step.status === "done" ? "Done" : running ? step.detail : ""}</span>
+      <span className="d">
+        {step.status === "done" ? "Done" : running ? step.detail : step.bytesDone > 0 ? `Paused at ${bytes(step.bytesDone)}` : ""}
+      </span>
       {running && (
         <div className="more">
           <Band value={step.progress} label={step.title} />

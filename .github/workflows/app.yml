@@ -13,6 +13,11 @@ on:
 permissions:
   contents: write
 
+# a newer push replaces a build that is still running
+concurrency:
+  group: app-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   windows:
     runs-on: windows-2022

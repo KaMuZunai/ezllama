@@ -68,9 +68,7 @@ async fn run(ctx: &Shared, id: &str, messages: Value, cancel: &AtomicBool) -> Re
     } else {
         body["reasoning_effort"] = json!(s.thinking);
     }
-    let resp = ctx
-        .http
-        .post(format!("http://127.0.0.1:{port}/v1/chat/completions"))
+    let resp = crate::model::authed(ctx, ctx.http.post(format!("http://127.0.0.1:{port}/v1/chat/completions")))
         .json(&body)
         .send()
         .await

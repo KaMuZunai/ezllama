@@ -69,8 +69,8 @@ async fn save_settings(app: AppHandle, ctx: State<'_, Shared>, settings: Setting
     let before = {
         let mut s = ctx.settings.lock().unwrap();
         let before = s.clone();
-        // the window does not know this one
-        *s = Settings { tray_hint_shown: before.tray_hint_shown, ..next.clone() };
+        // the window does not set these: the hint flag, and the key (only `new_api_key` changes it)
+        *s = Settings { tray_hint_shown: before.tray_hint_shown, api_key: before.api_key.clone(), ..next.clone() };
         s.save();
         before
     };
@@ -86,6 +86,19 @@ async fn save_settings(app: AppHandle, ctx: State<'_, Shared>, settings: Setting
         model::push_defaults(ctx.inner()).await;
     }
     Ok(())
+}
+
+/// Replaces the local API key; the window gets the settings back with the new one.
+#[tauri::command]
+fn new_api_key(ctx: State<Shared>) -> Settings {
+    let s = {
+        let mut s = ctx.settings.lock().unwrap();
+        s.api_key = state::new_api_key();
+        s.save();
+        s.clone()
+    };
+    ctx.set_model(|_| {}); // an enforced key that changed needs a reload
+    s
 }
 
 #[tauri::command]
@@ -179,6 +192,7 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         .setup(|app| {
             let settings = Settings::load();
+            settings.save(); // a first run keeps the API key it was just given
             model::reap_stale();
             let ctx: Shared = Arc::new(Ctx {
                 app: app.handle().clone(),
@@ -230,6 +244,7 @@ pub fn run() {
             choose_data_dir,
             get_settings,
             save_settings,
+            new_api_key,
             model_state,
             load_model,
             unload_model,

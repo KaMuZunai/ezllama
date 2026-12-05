@@ -8,7 +8,7 @@ export function Home(props: { model: ModelState; settings: Settings; onSettings:
   const { model, settings, onSettings } = props;
   const [stats, setStats] = useState<Stats | null>(null);
   const [more, setMore] = useState(false);
-  const [copied, setCopied] = useState(false);
+  const [copied, setCopied] = useState<"" | "url" | "key">("");
   const copyTimer = useRef<number>(0);
 
   useEffect(() => {
@@ -28,11 +28,15 @@ export function Home(props: { model: ModelState; settings: Settings; onSettings:
   const url = `http://127.0.0.1:${model.port}/v1`;
   const pages = Math.round((settings.context * PAGES_PER_TOKEN) / 10) * 10;
 
-  function copy() {
-    navigator.clipboard.writeText(url);
-    setCopied(true);
+  function copy(what: "url" | "key") {
+    navigator.clipboard.writeText(what === "url" ? url : settings.apiKey);
+    setCopied(what);
     clearTimeout(copyTimer.current);
-    copyTimer.current = window.setTimeout(() => setCopied(false), 1500);
+    copyTimer.current = window.setTimeout(() => setCopied(""), 1500);
+  }
+
+  async function newKey() {
+    onSettings(await api.newApiKey());
   }
 
   return (
@@ -60,9 +64,11 @@ export function Home(props: { model: ModelState; settings: Settings; onSettings:
               : model.status === "starting"
                 ? model.message || "Loading the model. This takes about a minute."
                 : on
-                  ? "Loaded. Unload it before you play, so your games get the graphics card back."
+                  ? (model.note ? "Loaded." : `Loaded with ${tokens(model.context)} of memory.`) +
+                    " Unload it before you play, so your games get the graphics card back."
                   : "Not loaded. Your graphics card is free for games."}
           </p>
+          {on && model.note && <div className="notice warn">{model.note}</div>}
           {model.status === "error" && (
             <div className="notice">
               <strong>The model didn't start</strong>
@@ -92,10 +98,19 @@ export function Home(props: { model: ModelState; settings: Settings; onSettings:
         )}
 
         <div className="connect">
-          <span className="muted">Use it from other apps (OpenAI-compatible address)</span>
+          <span className="muted">Use it from other apps (they call it an OpenAI-compatible server)</span>
           <div className="addr">
+            <span className="what">Address</span>
             <code>{url}</code>
-            <button onClick={copy}>{copied ? "Copied" : "Copy"}</button>
+            <button onClick={() => copy("url")}>{copied === "url" ? "Copied" : "Copy"}</button>
+          </div>
+          <div className="addr">
+            <span className="what">API key</span>
+            <code>{settings.apiKey}</code>
+            <button onClick={() => copy("key")}>{copied === "key" ? "Copied" : "Copy"}</button>
+            <button onClick={newKey} title="Replace the key with a new one">
+              New
+            </button>
           </div>
         </div>
       </section>
@@ -104,7 +119,7 @@ export function Home(props: { model: ModelState; settings: Settings; onSettings:
         <div className="settings">
           {model.needsReload && on && (
             <div className="reload">
-              <span>Memory and feature changes apply the next time the model loads.</span>
+              <span>These changes apply the next time the model loads.</span>
               <button className="btn" onClick={() => api.loadModel()}>
                 Reload now
               </button>
@@ -118,7 +133,7 @@ export function Home(props: { model: ModelState; settings: Settings; onSettings:
             </div>
             <p className="hint">
               How much of the conversation the model keeps in mind, about {pages.toLocaleString()} pages of text. 1M is
-              the most this model can hold.
+              the most this model can hold. When the PC is short of free RAM, the model loads with as much as fits.
             </p>
             <KnotSlider
               snap
@@ -194,6 +209,12 @@ export function Home(props: { model: ModelState; settings: Settings; onSettings:
                 </Option>
                 <Option title="Keep running when the window is closed" note="Closing the window hides ezllama in the tray. Right-click its icon there to quit.">
                   <Switch on={settings.closeToTray} onChange={(v) => set("closeToTray", v)} label="Keep running when the window is closed" />
+                </Option>
+                <Option
+                  title="Require the API key"
+                  note="Off: apps can send any key, and the one shown works too. On: only that key is accepted."
+                >
+                  <Switch on={settings.requireKey} onChange={(v) => set("requireKey", v)} label="Require the API key" />
                 </Option>
                 <Option title="Top-P" note="Recommended 0.95">
                   <input

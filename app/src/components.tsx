@@ -18,13 +18,16 @@ export function Band({ value, thin, label }: { value: number | null; thin?: bool
 }
 
 export function Logo() {
-  // a llama's head, cut like a weaving motif
+  // the llama of the app icon, head and neck (design/make_icon.py prints these paths)
   return (
-    <svg viewBox="0 0 13 13" shapeRendering="crispEdges" aria-hidden="true">
-      <path fill="#f4ecdf" d="M3 0h1v2h2V0h1v2h1v1h1v3h3v1h1v2h-1v1H9V9H8v4H4V9H3V6H2V3h1z" />
-      <path fill="#1e1721" d="M4 4h1v1H4zM7 4h1v1H7z" />
-      <path fill="#d9477f" d="M4 10h4v1H4z" />
-      <path fill="#f0b23c" d="M4 11h4v1H4z" />
+    <svg viewBox="0 0 7 11" shapeRendering="crispEdges" aria-hidden="true">
+      <path
+        fill="#f4ecdf"
+        d="M1 0h1v1h-1zM3 0h1v1h-1zM1 1h1v1h-1zM3 1h1v1h-1zM0 2h5v1h-5zM0 3h7v1h-7zM0 4h3v1h-3zM4 4h3v1h-3zM0 5h6v1h-6zM0 6h4v1h-4zM0 7h4v1h-4z"
+      />
+      <path fill="#d9477f" d="M0 8h4v1h-4z" />
+      <path fill="#f0b23c" d="M0 9h4v1h-4z" />
+      <path fill="#37b3a5" d="M0 10h4v1h-4z" />
     </svg>
   );
 }
@@ -119,7 +122,7 @@ export function Meter({ label, used, total, unit }: { label: string; used: numbe
         </span>
       </div>
       <div className="track">
-        <i className={f > 0.9 ? "high" : ""} style={{ width: Math.min(100, f * 100) + "%" }} />
+        <i style={{ width: Math.min(100, f * 100) + "%" }} />
       </div>
     </div>
   );

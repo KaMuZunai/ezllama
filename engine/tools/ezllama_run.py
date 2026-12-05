@@ -31,13 +31,20 @@ GIB = 1024 ** 3
 
 KV_RESIDENT = 65536                 # cells of each attention layer kept in VRAM when the K/V is streamed
 KV_BYTES = {"int8": 10565, "q4_0": 5765}   # bytes per context token (10 attention layers; measured)
-ENGINE_RAM = 3.0                    # GiB the engine uses beside the experts and the K/V (weights, buffers, Python)
-HEADROOM = 4.0                      # GiB the engine leaves free before it stops keeping experts in RAM
-# VRAM that is not the expert cache (GiB; measured on a 16 GB card, see docs/TUNING.md): dense weights, the draft
-# layer, prompt buffers and the reserve; tables that grow with the context; the image encoder
+CONTEXTS = [1048576, 524288, 262144, 131072, 65536, 32768, 16384]   # the app's notches
+# RAM (GiB; measured, docs/TUNING.md): what the engine, its server and the image encoder use beside the experts and
+# the K/V, and what the engine leaves free before it stops keeping experts in RAM (STRATA_RESIDENT_HEADROOM_GIB)
+ENGINE_RAM = 5.5
+HEADROOM = 3.0
+# VRAM that is not the expert cache (GiB; measured on a 16 GB card): dense weights, the draft layer, prompt buffers
+# and the reserve; tables that grow with the context; the image encoder
 VRAM_BASE = 5.05
 VRAM_PER_1M_CONTEXT = 1.45
 VRAM_VISION = 1.35
+
+
+def size(tokens: int) -> str:
+    return "1M" if tokens == 1048576 else f"{tokens // 1024}K"
 
 
 def status(text: str) -> None:
@@ -75,25 +82,36 @@ def experts_gib(pack: Path) -> float:
         return 16.3
 
 
-def plan(context: int, ram_total: float, ram_avail: float, vram_free_mib: int, experts: float, vision: bool) -> dict:
-    """The memory layout for this PC and context; see the module docstring."""
+def layout(context: int, kv: str, ram_total: float, vram_free_mib: int, experts: float, vision: bool) -> dict:
+    """Where everything goes for one context size and K/V precision, and the RAM that takes."""
     stream = context > KV_RESIDENT
     low_ram = ram_total < 48
+    window = min(context, KV_RESIDENT) * KV_BYTES[kv] / GIB             # the K/V cells kept in VRAM
+    fixed = VRAM_BASE + window + VRAM_PER_1M_CONTEXT * context / 1048576 + (VRAM_VISION if vision else 0)
+    cache = min(experts, max(0.0, vram_free_mib / 1024 - fixed))        # experts the graphics card will hold
+    in_ram = experts - cache if low_ram else experts
+    kv_ram = context * KV_BYTES[kv] / GIB if stream else 0.0
+    return {"context": context, "kv": kv, "stream": stream, "low_ram": low_ram, "in_ram_gib": round(in_ram, 1),
+            "kv_ram_gib": round(kv_ram, 1), "need_gib": round(kv_ram + in_ram + ENGINE_RAM + HEADROOM, 1)}
 
-    def layout(fmt: str):
-        window = min(context, KV_RESIDENT) * KV_BYTES[fmt] / GIB            # the K/V cells kept in VRAM
-        fixed = VRAM_BASE + window + VRAM_PER_1M_CONTEXT * context / 1048576 + (VRAM_VISION if vision else 0)
-        cache = min(experts, max(0.0, vram_free_mib / 1024 - fixed))        # experts the graphics card will hold
-        in_ram = experts - cache if low_ram else experts
-        kv_ram = context * KV_BYTES[fmt] / GIB if stream else 0.0
-        return in_ram, kv_ram, kv_ram + in_ram + ENGINE_RAM + HEADROOM
 
-    kv = "int8"
-    if stream and layout("int8")[2] > ram_avail:
-        kv = "q4_0"                                 # half the RAM for the context, slightly lower precision
-    in_ram, kv_ram, need = layout(kv)
-    return {"stream": stream, "low_ram": low_ram, "kv": kv, "in_ram_gib": round(in_ram, 1),
-            "kv_ram_gib": round(kv_ram, 1), "need_gib": round(need, 1), "fits": need <= ram_avail}
+def plan(context: int, fit: bool, ram_total: float, ram_avail: float, vram_free_mib: int, experts: float,
+         vision: bool) -> dict:
+    """The memory layout for this PC.  The asked context with INT8 K/V if the free RAM holds it; else with 4-bit K/V
+    (half the RAM for the context, slightly lower precision); else, with `fit`, the largest smaller context that does.
+    A layout that does not fit still runs: the engine then reads part of the model from the SSD while it answers,
+    which is several times slower - so a smaller context that fits is the better choice."""
+    tries = [c for c in CONTEXTS if c <= context] if fit else [context]
+    if context not in tries:
+        tries.insert(0, context)
+    first = None
+    for c in tries:
+        for kv in ("int8", "q4_0"):
+            p = layout(c, kv, ram_total, vram_free_mib, experts, vision)
+            first = first or p
+            if p["need_gib"] <= ram_avail or not p["stream"]:
+                return {**p, "fits": True, "asked": context}
+    return {**first, "fits": False, "asked": context}      # nothing fits: the asked one, and the engine copes
 
 
 def build_config(a, prepared: dict, gpu, p: dict) -> dict:
@@ -103,7 +121,7 @@ def build_config(a, prepared: dict, gpu, p: dict) -> dict:
             "--ple-gguf", str(root / prepared["table"]), "--ple-io", "direct",
             "--expert-cache", "auto", "--expert-profile", str(ENGINE / "data" / "expert-profile.bin"),
             "--prefill", "auto", "--spec", "4",
-            "--max-context", str(a.context), "--kv", p["kv"],
+            "--max-context", str(p["context"]), "--kv", p["kv"],
             # Windows shares the card with the desktop, and a driver that runs out spills into slow shared memory
             "--vram-reserve-mib", "1000" if os.name == "nt" else "700"]
     if p["stream"]:
@@ -127,10 +145,12 @@ def build_config(a, prepared: dict, gpu, p: dict) -> dict:
         "lib_dirs": lib_dirs,
         "host": "127.0.0.1",
         "port": a.port,
-        "env": {"STRATA_ADAPT_NOWAIT": "1", "STRATA_GR_V3": "1"},
+        "env": {"STRATA_ADAPT_NOWAIT": "1", "STRATA_GR_V3": "1", "STRATA_RESIDENT_HEADROOM_GIB": str(int(HEADROOM))},
         "sampling": {"temperature": a.temperature, "top_p": a.top_p, "top_k": a.top_k},
         "anthropic_thinking": "explicit",
     }
+    if a.api_key:
+        cfg["api_key"] = a.api_key
     if gpu is not None:
         cfg["gpu"] = gpu[0]
     if a.vision == "on":
@@ -181,6 +201,9 @@ def main() -> None:
     ap.add_argument("--thinking", default="high")           # the app sets it per request and through POST /settings
     ap.add_argument("--mtp", choices=["on", "off"], default="on")
     ap.add_argument("--vision", choices=["on", "off"], default="on")
+    ap.add_argument("--api-key", default="", help="require this key on /v1/* (empty: any key is accepted)")
+    ap.add_argument("--fit", choices=["on", "off"], default="on",
+                    help="on: load with a smaller context when the asked one does not fit the free RAM")
     ap.add_argument("--print-config", action="store_true", help="write the config, print it and stop")
     a = ap.parse_args()
 
@@ -193,13 +216,19 @@ def main() -> None:
     if gpu is None:
         sys.exit("no NVIDIA graphics card answered (nvidia-smi): install the current NVIDIA driver")
     ram_total, ram_avail = ram_gib()
-    p = plan(a.context, ram_total, ram_avail, gpu[3], experts_gib(a.model_dir / prepared["pack"]), a.vision == "on")
+    p = plan(a.context, a.fit == "on", ram_total, ram_avail, gpu[3], experts_gib(a.model_dir / prepared["pack"]),
+             a.vision == "on")
     print(f"[ezllama] {gpu[1]} ({gpu[2]} MiB, {gpu[3]} MiB free), RAM {ram_total:.1f} GiB ({ram_avail:.1f} available); "
-          f"context {a.context}: K/V {p['kv']}" + (f", streamed ({p['kv_ram_gib']} GiB of RAM)" if p["stream"] else ", in VRAM")
-          + (f", experts in RAM ~{p['in_ram_gib']} GiB (low-RAM mode)" if p["low_ram"] else ", all experts in RAM"), flush=True)
-    if not p["fits"]:
-        print("[ezllama] this context needs more RAM than is free: part of the model will be read from the SSD while "
-              "it answers, which is slower. Close other programs or pick a smaller context.", flush=True)
+          f"context {p['context']}: K/V {p['kv']}" + (f", streamed ({p['kv_ram_gib']} GiB of RAM)" if p["stream"] else ", in VRAM")
+          + (f", experts in RAM ~{p['in_ram_gib']} GiB (low-RAM mode)" if p["low_ram"] else ", all experts in RAM")
+          + f"; needs about {p['need_gib']} GiB of free RAM", flush=True)
+    if p["context"] != a.context:
+        # the app shows this line under the Load button
+        print(f"NOTE Loaded with {size(p['context'])} of memory instead of {size(a.context)}: "
+              f"this PC has {ram_avail:.0f} GB of RAM free right now. Close other programs and reload for more.", flush=True)
+    elif not p["fits"]:
+        print("NOTE Not enough free RAM for this memory size: answers will be slow. Close other programs, or pick a "
+              "smaller Memory setting, and reload.", flush=True)
 
     a.run_dir.mkdir(parents=True, exist_ok=True)
     cfg = build_config(a, prepared, gpu, p)

@@ -1127,6 +1127,7 @@ dependencies = [
  "tauri-plugin-opener",
  "tauri-plugin-single-instance",
  "tokio",
+ "uuid",
  "zip",
 ]
 

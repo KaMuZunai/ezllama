@@ -21,6 +21,9 @@ pub struct Settings {
     pub autostart: bool,
     pub close_to_tray: bool,
     pub port: u16,
+    /// the key shown for apps that ask for one; enforced by the server only with `require_key`
+    pub api_key: String,
+    pub require_key: bool,
     /// the tray hint is shown once
     pub tray_hint_shown: bool,
 }
@@ -40,9 +43,16 @@ impl Default for Settings {
             autostart: false,
             close_to_tray: true,
             port: 8080,
+            api_key: new_api_key(),
+            require_key: false,
             tray_hint_shown: false,
         }
     }
+}
+
+/// A local key: "ez-" and 32 random hex digits.
+pub fn new_api_key() -> String {
+    format!("ez-{}", uuid::Uuid::new_v4().simple())
 }
 
 impl Settings {
@@ -78,6 +88,9 @@ impl Settings {
         }
         if self.port < 1024 {
             self.port = 8080;
+        }
+        if self.api_key.len() < 16 || !self.api_key.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') {
+            self.api_key = new_api_key();
         }
         self
     }
@@ -117,6 +130,8 @@ pub struct ModelState {
     pub port: u16,
     pub context: u64,
     pub needs_reload: bool,
+    /// something the person should know about this load (a smaller context than asked, too little RAM)
+    pub note: String,
 }
 
 /// What a loaded model was started with: a change to any of these needs a reload.
@@ -125,11 +140,13 @@ pub struct LoadKey {
     pub context: u64,
     pub mtp: bool,
     pub vision: bool,
+    /// the key the server enforces, if any
+    pub key: Option<String>,
 }
 
 impl LoadKey {
     pub fn of(s: &Settings) -> LoadKey {
-        LoadKey { context: s.context, mtp: s.mtp, vision: s.vision }
+        LoadKey { context: s.context, mtp: s.mtp, vision: s.vision, key: s.require_key.then(|| s.api_key.clone()) }
     }
 }
 

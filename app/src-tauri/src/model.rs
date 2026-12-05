@@ -23,7 +23,14 @@ pub fn initial(settings: &Settings) -> ModelState {
         port: settings.port,
         context: settings.context,
         needs_reload: false,
+        note: String::new(),
     }
+}
+
+/// A request to the local server, with the key when the server enforces one.
+pub fn authed(ctx: &Shared, req: reqwest::RequestBuilder) -> reqwest::RequestBuilder {
+    let s = ctx.settings.lock().unwrap();
+    if s.require_key { req.bearer_auth(&s.api_key) } else { req }
 }
 
 fn pid_file() -> std::path::PathBuf {
@@ -71,12 +78,11 @@ pub fn reap_stale() {
     }
 }
 
-async fn healthy(ctx: &Shared, port: u16) -> bool {
+/// The context the model was loaded with, once the server says it is loaded.
+async fn healthy(ctx: &Shared, port: u16) -> Option<u64> {
     let r = ctx.http.get(format!("http://127.0.0.1:{port}/health")).timeout(Duration::from_secs(3)).send().await;
-    match r {
-        Ok(r) => r.json::<serde_json::Value>().await.ok().and_then(|v| v.get("loaded")?.as_bool()).unwrap_or(false),
-        Err(_) => false,
-    }
+    let v = r.ok()?.json::<serde_json::Value>().await.ok()?;
+    if v.get("loaded")?.as_bool()? { Some(v.get("max_context").and_then(|c| c.as_u64()).unwrap_or(0)) } else { None }
 }
 
 fn log_tail(lines: usize) -> String {
@@ -128,6 +134,7 @@ pub async fn load(ctx: Shared) {
             port,
             context: settings.context,
             needs_reload: false,
+            note: String::new(),
         };
         m.abort = abort.clone();
         m.loaded_with = None;
@@ -145,6 +152,9 @@ pub async fn load(ctx: Shared) {
     cmd.args(["--temperature", &settings.temperature.to_string(), "--top-p", &settings.top_p.to_string()]);
     cmd.args(["--top-k", &settings.top_k.to_string(), "--thinking", &settings.thinking]);
     cmd.args(["--mtp", if settings.mtp { "on" } else { "off" }, "--vision", if settings.vision { "on" } else { "off" }]);
+    if settings.require_key {
+        cmd.args(["--api-key", &settings.api_key]);
+    }
     cmd.stdout(Stdio::piped()).stderr(Stdio::piped()).kill_on_drop(false);
     #[cfg(unix)]
     cmd.process_group(0);
@@ -167,16 +177,17 @@ pub async fn load(ctx: Shared) {
                     let _ = writeln!(f, "{l}");
                 }
                 if is_out {
-                    if let Some(msg) = l.strip_prefix("STATUS ") {
+                    let still = ctx.model.lock().unwrap().pid == Some(pid);
+                    if let (true, Some(msg)) = (still, l.strip_prefix("STATUS ")) {
                         let msg = msg.to_string();
-                        let still = ctx.model.lock().unwrap().pid == Some(pid);
-                        if still {
-                            ctx.set_model(|m| {
-                                if m.state.status == "starting" {
-                                    m.state.message = msg;
-                                }
-                            });
-                        }
+                        ctx.set_model(|m| {
+                            if m.state.status == "starting" {
+                                m.state.message = msg;
+                            }
+                        });
+                    } else if let (true, Some(note)) = (still, l.strip_prefix("NOTE ")) {
+                        let note = note.to_string();
+                        ctx.set_model(|m| m.state.note = note);
                     }
                 }
             }
@@ -202,7 +213,10 @@ pub async fn load(ctx: Shared) {
             std::fs::remove_file(pid_file()).ok();
             return fail(&ctx, explain(&log_tail(8)));
         }
-        if healthy(&ctx, port).await {
+        if let Some(context) = healthy(&ctx, port).await {
+            if context > 0 {
+                ctx.set_model(|m| m.state.context = context);
+            }
             break;
         }
         if started.elapsed() > LOAD_TIMEOUT {
@@ -305,6 +319,7 @@ async fn stop_inner(ctx: &Shared) {
         m.loaded_with = None;
         m.state.status = "stopped".into();
         m.state.error = None;
+        m.state.note = String::new();
     });
     *ctx.last_tps.lock().unwrap() = None;
 }
@@ -350,9 +365,7 @@ pub async fn push_defaults(ctx: &Shared) {
     }
     let effort = ctx.settings.lock().unwrap().thinking.clone();
     let effort = if effort == "off" { "none".to_string() } else { effort };
-    let _ = ctx
-        .http
-        .post(format!("http://127.0.0.1:{port}/settings"))
+    let _ = authed(ctx, ctx.http.post(format!("http://127.0.0.1:{port}/settings")))
         .json(&serde_json::json!({ "defaults": { "reasoning_effort": effort } }))
         .timeout(Duration::from_secs(5))
         .send()
@@ -378,7 +391,7 @@ pub async fn stats(ctx: Shared) -> Stats {
     };
     let mut busy = false;
     if status == "ready" {
-        let r = ctx.http.get(format!("http://127.0.0.1:{port}/status")).timeout(Duration::from_secs(2)).send().await;
+        let r = authed(&ctx, ctx.http.get(format!("http://127.0.0.1:{port}/status"))).timeout(Duration::from_secs(2)).send().await;
         if let Ok(r) = r {
             if let Ok(v) = r.json::<serde_json::Value>().await {
                 busy = v.get("busy").and_then(|b| b.as_bool()).unwrap_or(false);

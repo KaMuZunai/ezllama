@@ -44,6 +44,8 @@ export type Settings = {
   autostart: boolean;
   closeToTray: boolean;
   port: number;
+  apiKey: string;
+  requireKey: boolean;
 };
 
 export type ModelStatus = "stopped" | "starting" | "ready" | "stopping" | "error";
@@ -54,6 +56,7 @@ export type ModelState = {
   port: number;
   context: number; // the context the running model was loaded with
   needsReload: boolean; // settings changed since it was loaded
+  note: string; // something to know about this load, e.g. a smaller memory than asked
 };
 
 export type Stats = {
@@ -103,6 +106,7 @@ export const api = {
   chooseDataDir: () => call<string | null>("choose_data_dir"),
   settings: () => call<Settings>("get_settings"),
   saveSettings: (settings: Settings) => call<void>("save_settings", { settings }),
+  newApiKey: () => call<Settings>("new_api_key"),
   modelState: () => call<ModelState>("model_state"),
   loadModel: () => call<void>("load_model"),
   unloadModel: () => call<void>("unload_model"),
@@ -142,10 +146,11 @@ const mock = {
   settings: {
     context: 1048576, temperature: 1.0, topP: 0.95, topK: 20, thinking: "high", mtp: true, vision: true,
     autoLoad: false, autostart: false, closeToTray: true, port: 8080,
+    apiKey: "ez-3f9a1c7e52b84d0e9a6f1b2c3d4e5f60", requireKey: false,
   } as Settings,
   model: {
     status: (q.get("model") as ModelStatus) || "stopped", message: "", error: null, port: 8080, context: 1048576,
-    needsReload: false,
+    needsReload: false, note: q.get("note") ?? "",
   } as ModelState,
 };
 if (q.get("view") === "setup" && q.get("at")) {
@@ -211,6 +216,9 @@ async function mockCall<T>(cmd: string, args?: Record<string, unknown>): Promise
         emit("model", { ...mock.model });
       }
       return r(undefined);
+    case "new_api_key":
+      mock.settings.apiKey = "ez-" + crypto.randomUUID().replace(/-/g, "");
+      return r({ ...mock.settings });
     case "model_state":
       return r({ ...mock.model });
     case "load_model":
