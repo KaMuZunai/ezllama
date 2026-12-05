@@ -98,9 +98,16 @@ jobs:
           W=$(cygpath -u "$WORK")
           "$W/engine/python/python.exe" -u "$W/engine/serve/server.py" --engine mock --tokenizer "$W/data/model/pack/tokenizer" --port 8095 > "$W/server.log" 2>&1 &
           for i in $(seq 1 60); do curl -s -m 2 http://127.0.0.1:8095/health && break; sleep 1; done; echo
-          out=$(curl -s -m 60 -X POST http://127.0.0.1:8095/v1/chat/completions -H "Content-Type: application/json" \
-            -d '{"messages":[{"role":"system","content":"You are helpful."},{"role":"user","content":"Hello there, how are you? Grüße, 你好."}],"max_tokens":64,"reasoning_effort":"high"}')
+          # the bodies come from files: a command line on Windows would not keep them UTF-8
+          cd "$W"
+          cat > "$W/chat.json" <<'EOF'
+          {"messages":[{"role":"system","content":"You are helpful."},{"role":"user","content":"Hello there, how are you? Grüße, 你好."}],"max_tokens":64,"reasoning_effort":"high"}
+          EOF
+          cat > "$W/count.json" <<'EOF'
+          {"model":"x","messages":[{"role":"user","content":"Hello there, how are you? Grüße, 你好."}]}
+          EOF
+          out=$(curl -s -m 60 -X POST http://127.0.0.1:8095/v1/chat/completions -H "Content-Type: application/json" --data-binary @chat.json)
           echo "$out"; cat "$W/server.log"
           echo "$out" | grep -q "Hello from the mock engine" || exit 1
-          curl -s -m 10 -X POST http://127.0.0.1:8095/v1/messages/count_tokens -H "Content-Type: application/json" \
-            -d '{"model":"x","messages":[{"role":"user","content":"Hello there, how are you? Grüße, 你好."}]}'
+          count=$(curl -s -m 10 -X POST http://127.0.0.1:8095/v1/messages/count_tokens -H "Content-Type: application/json" --data-binary @count.json)
+          echo "$count"; echo "$count" | grep -q '"input_tokens": *[1-9]' || exit 1
