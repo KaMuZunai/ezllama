@@ -72,9 +72,10 @@ rather than failing. The launcher leaves 1,000 MiB of the card free on Windows (
 Preparing the model writes a 20 GB file. A model loaded seconds after the preparation, with 25.1 GiB of RAM
 reported free, found only 9.6 GiB left for the experts the card does not hold: it kept 6.4 of their 10.2 GiB in RAM
 and wrote 36-61 tokens/s. Loaded again a few minutes later from the same 25.1 GiB, it kept all of them (10.65 GiB)
-and wrote 110-135 tokens/s. The likely cause is the freshly written file still waiting in RAM to reach the disk
-(not confirmed by a measurement of its own); the preparation now flushes its files before it reports that it is
-done.
+and wrote 110-135 tokens/s. The likely cause is the freshly written file still waiting in RAM to reach the disk.
+The preparation now flushes its files before it reports that it is done. With that, a model loaded directly after
+a fresh preparation (two runs) kept all its experts in RAM and wrote 120, 153 and 162 tokens/s on its first three
+answers. The slow case was not reproduced once more without the flush, so the cause stays the likely one.
 
 ## Changes to the engine for this model file
 
