@@ -93,8 +93,12 @@ fn log_tail(lines: usize) -> String {
 
 /// The reason a start failed, in plain words when the log names one of the usual ones.
 fn explain(tail: &str) -> String {
+    // the launcher's own words, when it stopped for a reason it knows (tools/ezllama_run.py)
+    if let Some(reason) = tail.lines().rev().find_map(|l| l.strip_prefix("FAIL ")) {
+        return reason.to_string();
+    }
     let t = tail.to_lowercase();
-    if t.contains("out of memory") || t.contains("cuda_error_out_of_memory") {
+    if t.contains("out of memory") || t.contains("cuda_error_out_of_memory") || t.contains("nor place it in vram") {
         return "The graphics card ran out of memory. Close games and other programs that use it, or pick a smaller \
                 Memory setting, and load the model again."
             .into();

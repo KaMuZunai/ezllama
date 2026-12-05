@@ -71,6 +71,23 @@ def best_gpu():
     return max(cards, key=lambda c: c[2]) if cards else None
 
 
+def wait_for_vram(gpu, need_mib: int):
+    """The card as it is once an engine that was just stopped has let go of it.  A model unloaded a moment ago
+    (a reload) is still returning its VRAM for a few seconds, and an engine started into that fails with "out of
+    memory".  Waits while the free memory is still growing, at most 15 s; a card that is simply in use by another
+    program (a game) stops the wait after 3 s without a change."""
+    import time
+    best, still, t0 = gpu, 0, time.time()
+    while best[3] < need_mib and time.time() - t0 < 15 and still < 3:
+        time.sleep(1)
+        now = best_gpu()
+        if now is None:
+            break
+        still = still + 1 if now[3] <= best[3] + 64 else 0
+        best = now
+    return best
+
+
 def ram_gib():
     import psutil
     m = psutil.virtual_memory()
@@ -252,6 +269,18 @@ def main() -> None:
     gpu = best_gpu()
     if gpu is None:
         sys.exit("no NVIDIA graphics card answered (nvidia-smi): install the current NVIDIA driver")
+    # what the model needs on the card before a single expert is cached there (see VRAM_BASE); with less free it
+    # would not load, or crawl
+    need_mib = int((VRAM_BASE + 2.0 + (VRAM_VISION if a.vision == "on" else 0)) * 1024)
+    if gpu[3] < need_mib:
+        status("Waiting for the graphics card to be free")
+        gpu = wait_for_vram(gpu, need_mib)
+    if gpu[3] < need_mib:
+        # the app shows a FAIL line as the reason, word for word
+        print(f"FAIL The graphics card is busy: other programs are using {(gpu[2] - gpu[3]) / 1024:.1f} of its "
+              f"{gpu[2] / 1024:.0f} GB, and the model needs about {need_mib / 1024:.0f} GB free. Close games and "
+              f"other programs that use the card, then load the model again.", flush=True)
+        sys.exit(3)
     ram_total, ram_avail = ram_gib()
     p = plan(a.context, a.fit == "on", ram_total, ram_avail, gpu[3], experts_gib(a.model_dir / prepared["pack"]),
              a.vision == "on")

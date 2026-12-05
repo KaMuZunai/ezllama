@@ -65,6 +65,9 @@ export function Home(props: {
             </button>
           )}
           {model.status === "starting" && <Band value={null} label="Loading the model" />}
+          {model.status === "starting" && (
+            <p className="msg">The PC can feel slow for a minute while the model loads. That is normal.</p>
+          )}
           <p className="msg" role="status">
             {model.status === "error"
               ? ""
