@@ -54,6 +54,8 @@ Apps that use Anthropic's API can use `http://127.0.0.1:8080` (`/v1/messages`), 
   is still slow, pick a smaller Memory setting and reload.
 - **The install stopped.** Open ezllama and press **Continue**. Nothing is downloaded twice.
 - Everything ezllama keeps (the model, logs, settings) is in one folder: More options, **Open folder**.
+- **The first screen says the PC can't run it** and you think it can: `ezllama.exe --diagnose report.json` writes
+  what the app found (graphics card, driver, RAM, free space) to that file.
 
 **Removing it:** uninstall ezllama from Windows' list of apps and tick **Delete the application data** to remove
 the model too (about 55 GB). If you chose your own folder during the install, delete that folder yourself.
@@ -76,6 +78,11 @@ answers) and image encoder. The model's n-gram table stays on the SSD and is rea
 The Windows engine package and the installer are built by GitHub Actions (`.github/workflows`): `engine.yml`
 compiles the engine with MSVC and CUDA 12.9 for RTX 30, 40 and 50 cards and attaches the package to the `engine-v1`
 release; `app.yml` builds the installer, and a tag `v*` publishes it.
+
+GitHub's Windows machines have no graphics card, so the tests there stop short of loading the model. `app.yml`
+installs the installer, starts the app, lets it install the engine package and uninstalls it. `smoke.yml` prepares
+the model's real files with the Windows package and runs the server with a stand-in engine. Loading the model and
+chatting are tested on Linux, on an RTX 5080 with 16 GB (`docs/TUNING.md`).
 
 On Linux:
 
