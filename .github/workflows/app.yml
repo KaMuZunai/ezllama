@@ -47,6 +47,55 @@ jobs:
           path: app/src-tauri/target/release/bundle/nsis/*.exe
           retention-days: 30
 
+      # The installer runs unattended, the app starts and draws its window (this machine has no NVIDIA card, and the
+      # first screen says so), a second start does not make a second app, and the uninstaller removes it.
+      - name: Install it, start it, uninstall it
+        shell: pwsh
+        run: |
+          $setup = Get-ChildItem app/src-tauri/target/release/bundle/nsis/*.exe | Select-Object -First 1
+          Start-Process -FilePath $setup.FullName -ArgumentList "/S" -Wait
+          $dir = Join-Path $env:LOCALAPPDATA "ezllama"
+          $exe = Join-Path $dir "ezllama.exe"
+          if (!(Test-Path $exe)) { Get-ChildItem $env:LOCALAPPDATA | Out-Host; throw "the installer did not put the app at $exe" }
+          Get-ChildItem $dir | Out-Host
+
+          Start-Process -FilePath $exe
+          Start-Sleep -Seconds 25
+          Start-Process -FilePath $exe
+          Start-Sleep -Seconds 5
+          $n = @(Get-Process ezllama -ErrorAction SilentlyContinue).Count
+          Write-Host "ezllama processes after two starts: $n"
+
+          Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+          $b = [System.Windows.Forms.SystemInformation]::VirtualScreen
+          $bmp = New-Object System.Drawing.Bitmap $b.Width, $b.Height
+          $g = [System.Drawing.Graphics]::FromImage($bmp)
+          $g.CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size)
+          $bmp.Save("$env:GITHUB_WORKSPACE\window.png")
+          Write-Host "screen $($b.Width)x$($b.Height)"
+
+          $data = Join-Path $env:LOCALAPPDATA "com.ezllama.app"
+          Get-ChildItem $data -ErrorAction SilentlyContinue | Out-Host
+          if ($n -ne 1) { throw "expected one ezllama process, found $n" }
+          if (!(Test-Path (Join-Path $data "settings.json"))) { throw "the app did not write its settings to $data" }
+          $settings = Get-Content (Join-Path $data "settings.json") -Raw | ConvertFrom-Json
+          if ($settings.apiKey -notmatch "^ez-[0-9a-f]{32}$") { throw "no API key in the settings" }
+
+          Get-Process ezllama | Stop-Process -Force
+          Start-Sleep -Seconds 2
+          Start-Process -FilePath (Join-Path $dir "uninstall.exe") -ArgumentList "/S"
+          foreach ($i in 1..30) { if (!(Test-Path $exe)) { break }; Start-Sleep -Seconds 1 }
+          if (Test-Path $exe) { throw "the uninstaller left $exe" }
+          Write-Host "installed, started once, uninstalled"
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ezllama-windows-window
+          path: window.png
+          if-no-files-found: ignore
+          retention-days: 30
+
       - name: Publish the release
         if: startsWith(github.ref, 'refs/tags/v')
         shell: bash
@@ -54,6 +103,6 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           tag="${GITHUB_REF_NAME}"
-          gh release view "$tag" >/dev/null 2>&1 || gh release create "$tag" --title "ezllama ${tag#v}" \
+          gh release view "$tag" >/dev/null 2>&1 || gh release create "$tag" --latest --title "ezllama ${tag#v}" \
             --notes "Download **ezllama_${tag#v}_x64-setup.exe**, run it, and follow the steps in the app."
           gh release upload "$tag" app/src-tauri/target/release/bundle/nsis/*.exe --clobber
