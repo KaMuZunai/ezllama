@@ -18,6 +18,9 @@ env:
   HF: https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF/resolve/85a51187d937d87d799be9a10fa30732ee31432c
   # the workspace drive is small; the model goes on C:
   WORK: C:\ezllama-smoke
+  # as the app starts the package's Python
+  PYTHONUTF8: "1"
+  PYTHONIOENCODING: utf-8
 
 jobs:
   windows:
