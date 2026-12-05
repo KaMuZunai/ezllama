@@ -3,18 +3,21 @@
 # through the model's real tokenizer and chat template with a stand-in engine.
 name: smoke
 
+# Run it from the Actions page, or push the commit to test to the branch "smoke".
 on:
   workflow_dispatch:
     inputs:
       tag:
         description: "Engine release tag to test"
         default: "engine-v1"
+  push:
+    branches: [smoke]
 
 permissions:
   contents: read
 
 env:
-  ENGINE_TAG: ${{ inputs.tag }}
+  ENGINE_TAG: ${{ inputs.tag || 'engine-v1' }}
   HF: https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF/resolve/85a51187d937d87d799be9a10fa30732ee31432c
   # the workspace drive is small; the model goes on C:
   WORK: C:\ezllama-smoke
