@@ -1,0 +1,98 @@
+# Builds the engine package the app downloads (engine + CUDA runtime + a private Python) and attaches it to the
+# engine release.  Windows is built here; the Linux package is built with scripts/build_engine_linux.sh.
+name: engine
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Engine release tag to publish to"
+        default: "engine-v1"
+      publish:
+        description: "Upload the package to that release"
+        type: boolean
+        default: true
+  push:
+    branches: [main]
+    paths:
+      - "engine/**"
+      - "scripts/package_engine.py"
+      - ".github/workflows/engine.yml"
+
+permissions:
+  contents: write
+
+env:
+  LLAMA_COMMIT: 3cf03257f219afbe7334045ff7c6a06ac68c627d
+  ENGINE_TAG: ${{ inputs.tag || 'engine-v1' }}
+  # the graphics cards the engine is compiled for: RTX 30 (86), RTX 40 (89), RTX 50 (120)
+  CUDA_ARCHS: "86;89;120"
+
+jobs:
+  windows:
+    runs-on: windows-2022
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: CUDA toolkit
+        uses: Jimver/cuda-toolkit@v0.2.36
+        with:
+          cuda: "12.9.1"
+          method: network
+          sub-packages: '["nvcc", "cudart", "cublas", "cublas_dev"]'
+
+      - name: llama.cpp at the pinned commit (ggml for the engine, mtmd for the image encoder, gguf-py for the tools)
+        shell: bash
+        run: |
+          curl -sSL -o llama.zip "https://github.com/ggml-org/llama.cpp/archive/${LLAMA_COMMIT}.zip"
+          unzip -q llama.zip
+          mv "llama.cpp-${LLAMA_COMMIT}" llama.cpp
+
+      - name: Build the engine
+        shell: cmd
+        run: |
+          call "C:\Program Files\Microsoft Visual Studio\2022\Enterprise\VC\Auxiliary\Build\vcvars64.bat" || exit /b 1
+          cmake -G Ninja -S engine -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=cl -DCMAKE_CXX_COMPILER=cl ^
+            -DSTRATA_ENABLE_CUDA=ON -DSTRATA_BUILD_TESTS=OFF -DSTRATA_PORTABLE=ON -DSTRATA_MODEL=qwen4-35b-a3b ^
+            "-DCMAKE_CUDA_ARCHITECTURES=%CUDA_ARCHS%" "-DSTRATA_GGML_DIR=%GITHUB_WORKSPACE%\llama.cpp" || exit /b 1
+          cmake --build build --target strata -- -k 0 || exit /b 1
+
+      - name: Build the image encoder
+        shell: cmd
+        run: |
+          call "C:\Program Files\Microsoft Visual Studio\2022\Enterprise\VC\Auxiliary\Build\vcvars64.bat" || exit /b 1
+          cmake -G Ninja -S engine\tools\vision -B build-vision -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=cl -DCMAKE_CXX_COMPILER=cl ^
+            -DSTRATA_VISION_CUDA=ON -DSTRATA_PORTABLE=ON "-DCMAKE_CUDA_ARCHITECTURES=%CUDA_ARCHS%" ^
+            "-DLLAMA_DIR=%GITHUB_WORKSPACE%\llama.cpp" || exit /b 1
+          cmake --build build-vision --target strata-vision || exit /b 1
+
+      - name: Package
+        shell: cmd
+        run: |
+          python scripts\package_engine.py --strata build\strata.exe --vision build-vision\bin\strata-vision.exe ^
+            --cuda-libs "%CUDA_PATH%\bin" --llama llama.cpp --tag %ENGINE_TAG% --out out ^
+            --build-info "{\"cuda\": \"12.9.1\", \"archs\": \"%CUDA_ARCHS%\"}" || exit /b 1
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ezllama-engine-windows-x64
+          path: |
+            out/ezllama-engine-windows-x64.zip
+            out/ezllama-engine-windows-x64.zip.sha256
+          compression-level: 0
+          retention-days: 14
+
+      - name: Publish to the engine release
+        if: github.event_name == 'push' || inputs.publish
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view "$ENGINE_TAG" >/dev/null 2>&1 || gh release create "$ENGINE_TAG" --title "Engine ($ENGINE_TAG)" \
+            --notes "The engine package the ezllama app downloads on its first run. Not meant to be installed by hand."
+          gh release upload "$ENGINE_TAG" out/ezllama-engine-windows-x64.zip out/ezllama-engine-windows-x64.zip.sha256 --clobber
