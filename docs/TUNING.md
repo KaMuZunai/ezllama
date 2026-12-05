@@ -63,7 +63,18 @@ about 1 GiB.
 - **Preparing the model after the download:** 33 s.
 
 Not measured: output quality of 4-bit K/V against INT8 beyond the retrieval test, contexts above 128K in practice,
-and anything on the RTX 5060 Ti.
+and anything on the RTX 5060 Ti or on Windows. One Windows difference to watch for: when a card runs out of memory
+the NVIDIA driver there can move data into shared system memory instead of refusing, which makes everything slow
+rather than failing. The launcher leaves 1,000 MiB of the card free on Windows (700 MiB on Linux) for that reason.
+
+## The first load after an install
+
+Preparing the model writes a 20 GB file. A model loaded seconds after the preparation, with 25.1 GiB of RAM
+reported free, found only 9.6 GiB left for the experts the card does not hold: it kept 6.4 of their 10.2 GiB in RAM
+and wrote 36-61 tokens/s. Loaded again a few minutes later from the same 25.1 GiB, it kept all of them (10.65 GiB)
+and wrote 110-135 tokens/s. The likely cause is the freshly written file still waiting in RAM to reach the disk
+(not confirmed by a measurement of its own); the preparation now flushes its files before it reports that it is
+done.
 
 ## Changes to the engine for this model file
 
