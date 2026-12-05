@@ -235,7 +235,7 @@ async fn engine_step(ctx: &Shared, cancel: &AtomicBool) -> Result<()> {
     if dest.exists() {
         std::fs::remove_dir_all(&dest).context("The old engine could not be replaced (is the model still loaded?)")?;
     }
-    std::fs::rename(&fresh, &dest)?;
+    download::rename_patiently(&fresh, &dest).context("The engine could not be put in place")?;
     std::fs::write(dest.join("VERSION"), ENGINE_TAG)?;
     std::fs::remove_file(&zip).ok();
     Ok(())

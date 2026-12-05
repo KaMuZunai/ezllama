@@ -90,6 +90,29 @@ jobs:
 
           Get-Process ezllama | Stop-Process -Force
           Start-Sleep -Seconds 2
+
+          # the first step of the install as the app does it: the engine package is downloaded from the release,
+          # checked, unpacked and put in place, and its Python runs.  (The model's 35 GB follow; the app is stopped
+          # there.)  Without an engine release yet, this part is skipped.
+          $have = (Invoke-WebRequest -Method Head -UseBasicParsing -SkipHttpErrorCheck "https://github.com/$env:GITHUB_REPOSITORY/releases/download/engine-v1/ezllama-engine-windows-x64.zip.sha256").StatusCode
+          if ($have -eq 200) {
+            Start-Process -FilePath $exe -ArgumentList "--install"
+            $version = Join-Path $data "engine\VERSION"
+            foreach ($i in 1..120) { if (Test-Path $version) { break }; Start-Sleep -Seconds 5 }
+            Start-Sleep -Seconds 5
+            $g.CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size)
+            $bmp.Save("$env:GITHUB_WORKSPACE\install.png")
+            Get-Process ezllama -ErrorAction SilentlyContinue | Stop-Process -Force
+            Get-ChildItem $data, (Join-Path $data "engine") -ErrorAction SilentlyContinue | Out-Host
+            if (!(Test-Path $version)) { throw "the app did not install the engine within ten minutes" }
+            & (Join-Path $data "engine\python\python.exe") -c "import sys; sys.path[:0] = [r'$data\engine', r'$data\engine\tools']; import numpy, jinja2, regex, PIL, psutil, strata_tokenizer; print('the engine package runs:', sys.version.split()[0])"
+            if ($LASTEXITCODE -ne 0) { throw "the installed engine's Python does not run" }
+            $p = Start-Process -FilePath (Join-Path $data "engine\bin\strata.exe") -ArgumentList "--help" -Wait -PassThru -NoNewWindow -RedirectStandardOutput "$env:RUNNER_TEMP\help.txt" -RedirectStandardError "$env:RUNNER_TEMP\help-err.txt"
+            if ($p.ExitCode -ne 0) { throw "the installed engine does not start (exit code $($p.ExitCode))" }
+            Write-Host "the engine starts"
+            Remove-Item -Recurse -Force $data
+          }
+
           Start-Process -FilePath (Join-Path $dir "uninstall.exe") -ArgumentList "/S"
           foreach ($i in 1..30) { if (!(Test-Path $exe)) { break }; Start-Sleep -Seconds 1 }
           if (Test-Path $exe) { throw "the uninstaller left $exe" }
@@ -99,7 +122,10 @@ jobs:
         if: always()
         with:
           name: ezllama-windows-window
-          path: window.png
+          path: |
+            window.png
+            install.png
+            diagnose.json
           if-no-files-found: ignore
           retention-days: 30
 

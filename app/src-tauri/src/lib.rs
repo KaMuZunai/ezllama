@@ -241,7 +241,12 @@ pub fn run() {
             if !std::env::args().any(|a| a == "--hidden") {
                 tray::show_main(app.handle());
             }
-            if settings.auto_load && ctx.setup.lock().unwrap().installed {
+            let installed = ctx.setup.lock().unwrap().installed;
+            if !installed && std::env::args().any(|a| a == "--install") {
+                // the install without the button: the build's test starts it this way
+                tauri::async_runtime::spawn(setup::run(ctx.clone()));
+            }
+            if settings.auto_load && installed {
                 tauri::async_runtime::spawn(model::load(ctx));
             }
             Ok(())

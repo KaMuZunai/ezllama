@@ -102,7 +102,8 @@ pub async fn fetch(
         std::fs::remove_file(&part)?;
         bail!("The download came out {got} bytes long instead of {}. Try again.", size.unwrap());
     }
-    tokio::fs::rename(&part, dest).await?;
+    let (from, to) = (part.clone(), dest.to_path_buf());
+    tokio::task::spawn_blocking(move || rename_patiently(&from, &to)).await??;
     Ok(())
 }
 
@@ -192,4 +193,19 @@ pub async fn sha256(path: &Path, cancel: &AtomicBool, mut on: impl FnMut(u64, u6
         }
     }
     Ok(h.finalize().iter().map(|b| format!("{b:02x}")).collect())
+}
+
+
+/// rename(), tried again for a few seconds.  On Windows a virus scanner opens files that were just written, and
+/// while it reads them a rename of the file, or of the folder it is in, is refused ("Access is denied").
+pub fn rename_patiently(from: &Path, to: &Path) -> std::io::Result<()> {
+    let mut tried = 0;
+    loop {
+        match std::fs::rename(from, to) {
+            Ok(()) => return Ok(()),
+            Err(e) if tried >= 40 || !from.exists() => return Err(e),
+            Err(_) => std::thread::sleep(Duration::from_millis(250)),
+        }
+        tried += 1;
+    }
 }
