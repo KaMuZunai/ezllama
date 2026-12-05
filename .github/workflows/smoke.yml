@@ -37,7 +37,7 @@ jobs:
         run: |
           W=$(cygpath -u "$WORK"); mkdir -p "$W/dl" "$W/engine" "$W/data/model/gguf"
           gh release download "$ENGINE_TAG" --repo "$GITHUB_REPOSITORY" --pattern "ezllama-engine-windows-x64.zip*" --dir "$W/dl"
-          cd "$W/dl" && sha256sum -c ezllama-engine-windows-x64.zip.sha256
+          cd "$W/dl" && tr -d '\r' < ezllama-engine-windows-x64.zip.sha256 | sha256sum -c -
           cd "$W/engine" && unzip -q ../dl/ezllama-engine-windows-x64.zip && rm ../dl/ezllama-engine-windows-x64.zip
           ls; cat VERSION; echo; cat BUILD.json; ls -la bin
 

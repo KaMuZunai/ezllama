@@ -128,7 +128,7 @@ def main() -> None:
     with open(out_zip, "rb") as f:
         while chunk := f.read(1 << 22):
             h.update(chunk)
-    (a.out / f"{name}.zip.sha256").write_text(f"{h.hexdigest()}  {name}.zip\n")
+    (a.out / f"{name}.zip.sha256").write_text(f"{h.hexdigest()}  {name}.zip\n", newline="\n")    # as sha256sum reads it
     print(f"{out_zip}: {out_zip.stat().st_size / 1e6:.0f} MB, sha256 {h.hexdigest()}")
 
 
