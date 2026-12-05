@@ -136,6 +136,6 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           tag="${GITHUB_REF_NAME}"
-          gh release view "$tag" >/dev/null 2>&1 || gh release create "$tag" --latest --title "ezllama ${tag#v}" \
-            --notes "Download **ezllama_${tag#v}_x64-setup.exe**, run it, and follow the steps in the app."
+          sed "s/VERSION/${tag#v}/g" .github/release-notes.md > notes.md
+          gh release view "$tag" >/dev/null 2>&1 || gh release create "$tag" --latest --title "ezllama ${tag#v}" --notes-file notes.md
           gh release upload "$tag" app/src-tauri/target/release/bundle/nsis/*.exe --clobber
