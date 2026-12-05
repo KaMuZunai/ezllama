@@ -59,6 +59,13 @@ jobs:
           if (!(Test-Path $exe)) { Get-ChildItem $env:LOCALAPPDATA | Out-Host; throw "the installer did not put the app at $exe" }
           Get-ChildItem $dir | Out-Host
 
+          # what the app finds out about this PC (the first screen's checks)
+          Start-Process -FilePath $exe -ArgumentList "--diagnose", "$env:GITHUB_WORKSPACE\diagnose.json" -Wait
+          Get-Content "$env:GITHUB_WORKSPACE\diagnose.json" | Out-Host
+          $d = Get-Content "$env:GITHUB_WORKSPACE\diagnose.json" -Raw | ConvertFrom-Json
+          if ($d.system.diskFreeGb -lt 1) { throw "the free space on the data drive was not found" }
+          if ($d.system.ramMb -lt 1000) { throw "the RAM was not found" }
+
           Start-Process -FilePath $exe
           Start-Sleep -Seconds 25
           Start-Process -FilePath $exe

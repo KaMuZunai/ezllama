@@ -75,6 +75,23 @@ pub fn ram_mb() -> (u64, u64) {
     (s.used_memory() / 1_048_576, s.total_memory() / 1_048_576)
 }
 
+/// A path or a mount point in the form they are compared in.  Windows: without the `\\?\` that canonicalize()
+/// puts in front (with it, no path is on any drive), without regard to case, with one kind of separator.
+fn comparable(path: &str, windows: bool) -> String {
+    if windows {
+        let p = path.strip_prefix(r"\\?\").unwrap_or(path);
+        p.replace('/', "\\").to_lowercase().trim_end_matches('\\').to_string()
+    } else {
+        path.trim_end_matches('/').to_string()
+    }
+}
+
+/// Is `path` on the drive mounted at `mount`?
+fn is_on(path: &str, mount: &str, windows: bool) -> bool {
+    let (p, m) = (comparable(path, windows), comparable(mount, windows));
+    p == m || p.starts_with(&format!("{m}{}", if windows { '\\' } else { '/' }))
+}
+
 pub fn disk_free_gb(dir: &Path) -> f64 {
     // the folder may not exist yet: walk up to something that does
     let mut p = dir.to_path_buf();
@@ -84,10 +101,11 @@ pub fn disk_free_gb(dir: &Path) -> f64 {
         }
     }
     let p = std::fs::canonicalize(&p).unwrap_or(p);
+    let p = p.to_string_lossy();
     let disks = Disks::new_with_refreshed_list();
     disks
         .iter()
-        .filter(|d| p.starts_with(d.mount_point()))
+        .filter(|d| is_on(&p, &d.mount_point().to_string_lossy(), cfg!(windows)))
         .max_by_key(|d| d.mount_point().as_os_str().len())
         .map(|d| d.available_space() as f64 / 1e9)
         .unwrap_or(0.0)
@@ -123,7 +141,8 @@ pub fn info(disk_need_gb: u64) -> SystemInfo {
         ));
     }
     if i.ram_mb < MIN_RAM_MB {
-        i.problems.push(format!("This PC has {} GB of RAM. The model needs 24 GB or more.", i.ram_mb / 1024));
+        let gb = (i.ram_mb as f64 / 1024.0).round();
+        i.problems.push(format!("This PC has {gb} GB of RAM. The model needs 24 GB or more."));
     } else if i.ram_mb < 30_000 {
         i.warnings.push("With less than 32 GB of RAM, pick a smaller Memory setting after the install (128K or less).".into());
     }
@@ -135,4 +154,28 @@ pub fn info(disk_need_gb: u64) -> SystemInfo {
         ));
     }
     i
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_on;
+
+    #[test]
+    fn a_windows_path_is_on_its_drive() {
+        // what canonicalize() returns on Windows
+        assert!(is_on(r"\\?\C:\Users\me\AppData\Local\com.ezllama.app", r"C:\", true));
+        assert!(is_on(r"c:\Users\me", r"C:\", true));
+        assert!(is_on(r"D:\", r"D:\", true));
+        assert!(is_on("D:/ezllama", r"D:\", true));
+        assert!(!is_on(r"\\?\D:\ezllama", r"C:\", true));
+        assert!(!is_on(r"C:\Games2\x", r"C:\Games", true));
+    }
+
+    #[test]
+    fn a_linux_path_is_on_its_mount() {
+        assert!(is_on("/home/me/.local/share", "/", false));
+        assert!(is_on("/home/me", "/home", false));
+        assert!(is_on("/home", "/home", false));
+        assert!(!is_on("/home2/me", "/home", false));
+    }
 }

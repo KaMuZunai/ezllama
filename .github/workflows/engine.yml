@@ -121,6 +121,6 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release view "$ENGINE_TAG" >/dev/null 2>&1 || gh release create "$ENGINE_TAG" --title "Engine ($ENGINE_TAG)" \
+          gh release view "$ENGINE_TAG" >/dev/null 2>&1 || gh release create "$ENGINE_TAG" --latest=false --title "Engine ($ENGINE_TAG)" \
             --notes "The engine package the ezllama app downloads on its first run. Not meant to be installed by hand."
           gh release upload "$ENGINE_TAG" out/ezllama-engine-windows-x64.zip out/ezllama-engine-windows-x64.zip.sha256 --clobber

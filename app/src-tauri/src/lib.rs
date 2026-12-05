@@ -190,6 +190,20 @@ fn on_close(window: &tauri::Window) -> bool {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    // `ezllama --diagnose FILE` writes what the first screen checks to FILE and ends, without a window: for the
+    // build's own test, and for looking into a PC the app refuses.
+    let args: Vec<String> = std::env::args().collect();
+    if let Some(i) = args.iter().position(|a| a == "--diagnose") {
+        let report = serde_json::json!({
+            "system": system::info(setup::DISK_GB),
+            "dataDir": paths::data_dir(),
+            "engineDir": paths::engine_dir(),
+        });
+        let out = args.get(i + 1).cloned().unwrap_or_else(|| "ezllama-diagnose.json".into());
+        let _ = std::fs::write(out, serde_json::to_string_pretty(&report).unwrap_or_default());
+        return;
+    }
+
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| tray::show_main(app)))
         .plugin(tauri_plugin_autostart::init(tauri_plugin_autostart::MacosLauncher::LaunchAgent, Some(vec!["--hidden"])))
