@@ -6,8 +6,20 @@
 #include "strata/kernels/cpu/numa.hpp"
 
 #include <immintrin.h>
+#if defined(_WIN32)
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#undef min
+#undef max
+#else
 #include <pthread.h>
 #include <sched.h>
+#endif
 
 #include <algorithm>
 #include <atomic>
@@ -23,13 +35,20 @@ namespace {
 using Clock = std::chrono::steady_clock;
 constexpr int TB = 128;   // tokens per expert task: their activations stay in L2 while the rows stream past
 
-__attribute__((target("avx2,f16c"))) void f16_row_to_f32(const uint16_t* src, float* dst, int64_t n) {
+// GCC and Clang compile these two for AVX2 whatever the file's flags; MSVC's intrinsics need no such attribute
+#if defined(_MSC_VER) && !defined(__clang__)
+#define STRATA_TARGET(features)
+#else
+#define STRATA_TARGET(features) __attribute__((target(features)))
+#endif
+
+STRATA_TARGET("avx2,f16c") void f16_row_to_f32(const uint16_t* src, float* dst, int64_t n) {
     int64_t i = 0;
     for (; i + 8 <= n; i += 8)
         _mm256_storeu_ps(dst + i, _mm256_cvtph_ps(_mm_loadu_si128((const __m128i*) (src + i))));
-    for (; i < n; ++i) dst[i] = _cvtsh_ss(src[i]);
+    for (; i < n; ++i) dst[i] = _mm_cvtss_f32(_mm_cvtph_ps(_mm_cvtsi32_si128((int) src[i])));
 }
-__attribute__((target("avx2,fma"))) void weighted_sum(float* dst, const CpuAssistJob& j, int64_t t, int64_t N) {
+STRATA_TARGET("avx2,fma") void weighted_sum(float* dst, const CpuAssistJob& j, int64_t t, int64_t N) {
     const int32_t a = j.ptr[(size_t) t], b = j.ptr[(size_t) t + 1];
     if (a == b) { std::memset(dst, 0, (size_t) N * 4); return; }
     {
@@ -46,10 +65,18 @@ __attribute__((target("avx2,fma"))) void weighted_sum(float* dst, const CpuAssis
 }
 
 void pin_to(int core) {
+#if defined(_WIN32)
+    // these threads are the assist's own and end with it: hard affinity, as the expert pool's workers
+    GROUP_AFFINITY target{};
+    target.Group = (WORD) (core / 64);
+    target.Mask = KAFFINITY(1) << (core & 63);
+    (void) SetThreadGroupAffinity(GetCurrentThread(), &target, nullptr);
+#else
     cpu_set_t set;
     CPU_ZERO(&set);
     CPU_SET(core, &set);
     pthread_setaffinity_np(pthread_self(), sizeof set, &set);
+#endif
 }
 }  // namespace
 
@@ -119,6 +146,10 @@ CpuAssist* CpuAssist::get() {
         // the topology is read through the calling thread's affinity, and the prompt path's host thread is pinned to
         // one core: ask with the whole machine's mask for a moment
         std::vector<int> cores;
+#if defined(_WIN32)
+        // Windows: the host thread is steered with CPU Sets, not a hard mask, and the topology does not depend on it
+        cores = strata::kernels::cpu::physical_cores(true);
+#else
         {
             cpu_set_t prev, all;
             const bool got = pthread_getaffinity_np(pthread_self(), sizeof prev, &prev) == 0;
@@ -128,6 +159,7 @@ CpuAssist* CpuAssist::get() {
             cores = strata::kernels::cpu::physical_cores(true);
             if (got) pthread_setaffinity_np(pthread_self(), sizeof prev, &prev);
         }
+#endif
         if (cores.empty()) return nullptr;
         int n = (int) cores.size();
         if (const char* v = std::getenv("STRATA_PF_CPU_THREADS"); v != nullptr && std::atoi(v) > 0) n = std::atoi(v);

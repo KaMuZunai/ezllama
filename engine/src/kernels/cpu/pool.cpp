@@ -464,7 +464,7 @@ ExpertPool::ExpertPool(int n_workers, bool pin, bool host_works, PoolAffinity af
         bool several = false;
         for (int i = 0; i < n_; ++i) {
             const int core = i < (int) topo_.worker_cores.size() ? topo_.worker_cores[(size_t) i] : -1;
-            wnode_[(size_t) i] = core >= 0 ? std::min(numa::node_of_cpu(core), kMaxNodes - 1) : 0;
+            wnode_[(size_t) i] = core >= 0 ? (std::min)(numa::node_of_cpu(core), kMaxNodes - 1) : 0;
             several |= wnode_[(size_t) i] != wnode_[0];
         }
         numa_ = several;
@@ -653,8 +653,12 @@ void ExpertPool::drain(int id, ExpertScratch& scratch, uint32_t epoch) {
                 if (my_node < 0) {
                     my_node = id >= 0 ? wnode_[(size_t) id] : 0;
                     if (id < 0) {
+#if defined(_WIN32)
+                        const int cpu = (int) GetCurrentProcessorNumber();
+#else
                         const int cpu = sched_getcpu();
-                        my_node = cpu >= 0 ? std::min(numa::node_of_cpu(cpu), kMaxNodes - 1) : 0;
+#endif
+                        my_node = cpu >= 0 ? (std::min)(numa::node_of_cpu(cpu), kMaxNodes - 1) : 0;
                     }
                 }
                 int r = my_node < nreg_ ? my_node : 0, k = -1;
@@ -811,7 +815,7 @@ void ExpertPool::run_split_multi_native(const NativeFmt& f, ExpertJobMulti* jobs
             auto& c = node_cache_[h];
             if (c.first != b) {
                 const int nd = numa::node_of_addr(b);
-                c = {b, (int8_t) (nd < 0 ? 0 : std::min(nd, kMaxNodes - 1))};
+                c = {b, (int8_t) (nd < 0 ? 0 : (std::min)(nd, kMaxNodes - 1))};
             }
             job_node_[(size_t) e] = c.second;
         }

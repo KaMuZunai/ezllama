@@ -147,6 +147,8 @@ def ds41_messages(messages: list[dict], tools: list[dict] | None) -> list[dict]:
 # broken state that answers one token forever (an issue saw 36,689 tokens of "!"). The config's "repeat_stop_tokens"
 # sets it; 0 turns it off.
 REPEAT_STOP_TOKENS = 256
+# #123: the request fields read as the thinking budget, first found wins
+BUDGET_FIELDS = ("reasoning_budget_tokens", "thinking_budget_tokens", "thinking_budget")
 # A thinking that writes the same line (LOOP_LINE_MIN characters or more) this many times is in a loop (Ling-3.2-air
 # in long agent sessions: the same check, plan or shader draft again and again until the budget; llama.cpp does the
 # same with the same weights).  The thinking is closed there as at reasoning_budget_tokens and the model answers.  The
@@ -1975,13 +1977,19 @@ class Service:
         """#123: the most tokens this request may think, or None: the request's `reasoning_budget_tokens`, else the
         config's.  0 (or less) means no budget, so a request can turn a configured one off.  ValueError (a 400) for
         anything that is not a whole number."""
-        value = (req or {}).get("reasoning_budget_tokens") if isinstance(req, dict) else None
+        # the same under the names other servers and clients use (BUDGET_FIELDS: thinking_budget_tokens, thinking_budget)
+        name, value = "reasoning_budget_tokens", None
+        if isinstance(req, dict):
+            for field in BUDGET_FIELDS:
+                if req.get(field) is not None:
+                    name, value = field, req[field]
+                    break
         if value is None:
             value = self.reasoning_budget_tokens
         if isinstance(value, float) and value.is_integer():
             value = int(value)
         if isinstance(value, bool) or not isinstance(value, int):
-            raise ValueError(f"reasoning_budget_tokens={value!r}: expected a whole number of tokens (0: no budget)")
+            raise ValueError(f"{name}={value!r}: expected a whole number of tokens (0: no budget)")
         return value if value > 0 else None
 
     def _vision_down(self) -> bool:
