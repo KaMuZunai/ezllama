@@ -53,6 +53,7 @@ def main() -> None:
     ap.add_argument("--out", required=True, type=Path)
     ap.add_argument("--build-info", default="{}", help="JSON to merge into BUILD.json (CUDA version, architectures)")
     a = ap.parse_args()
+    a.out = a.out.resolve()             # the package's Python is started from other folders below
 
     name = f"ezllama-engine-{'windows' if WINDOWS else 'linux'}-x64"
     pkg = a.out / name

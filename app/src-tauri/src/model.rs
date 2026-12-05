@@ -151,10 +151,12 @@ pub async fn load(ctx: Shared) {
     cmd.args(["--port", &port.to_string(), "--context", &settings.context.to_string()]);
     cmd.args(["--temperature", &settings.temperature.to_string(), "--top-p", &settings.top_p.to_string()]);
     cmd.args(["--top-k", &settings.top_k.to_string(), "--thinking", &settings.thinking]);
-    cmd.args(["--mtp", if settings.mtp { "on" } else { "off" }, "--vision", if settings.vision { "on" } else { "off" }]);
+    cmd.args(["--vision", if settings.vision { "on" } else { "off" }]);
     if settings.require_key {
         cmd.args(["--api-key", &settings.api_key]);
     }
+    // the server ends itself if this app goes away without unloading the model
+    cmd.args(["--parent-pid", &std::process::id().to_string()]);
     cmd.stdout(Stdio::piped()).stderr(Stdio::piped()).kill_on_drop(false);
     #[cfg(unix)]
     cmd.process_group(0);

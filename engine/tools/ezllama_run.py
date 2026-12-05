@@ -2,7 +2,7 @@
 and run the server (serve/server.py) in this process.
 
     python tools/ezllama_run.py --model-dir <data>/model --run-dir <data>/run --port 8080 --context 1048576
-                                [--temperature 1.0 --top-p 0.95 --top-k 20] [--mtp on|off] [--vision on|off]
+                                [--temperature 1.0 --top-p 0.95 --top-k 20] [--vision on|off] [--api-key KEY]
 
 What it decides (the measurements behind each are in docs/TUNING.md):
   * the graphics card: the NVIDIA card with the most memory
@@ -120,7 +120,10 @@ def build_config(a, prepared: dict, gpu, p: dict) -> dict:
     args = ["--pack", str(root / prepared["pack"]), "--native", str(root / prepared["model"]),
             "--ple-gguf", str(root / prepared["table"]), "--ple-io", "direct",
             "--expert-cache", "auto", "--expert-profile", str(ENGINE / "data" / "expert-profile.bin"),
-            "--prefill", "auto", "--spec", "4",
+            "--prefill", "auto",
+            # the draft layer (MTP) guesses up to 4 tokens ahead and the model checks them in one pass; the engine's
+            # server mode is built on these windows and does not run without it
+            "--spec", "4", "--mtp", str(root / prepared["mtp"]), "--spec-min-p", "0.7", "--spec-cum-p", "0.35",
             "--max-context", str(p["context"]), "--kv", p["kv"],
             # Windows shares the card with the desktop, and a driver that runs out spills into slow shared memory
             "--vram-reserve-mib", "1000" if os.name == "nt" else "700"]
@@ -128,8 +131,6 @@ def build_config(a, prepared: dict, gpu, p: dict) -> dict:
         args += ["--kv-resident", str(KV_RESIDENT)]
     if p["low_ram"]:
         args += ["--resident-experts"]
-    if a.mtp == "on":
-        args += ["--mtp", str(root / prepared["mtp"]), "--spec-min-p", "0.7", "--spec-cum-p", "0.35"]
     if a.vision == "on":
         args += ["--vision"]
     lib_dirs = [str(d) for d in (ENGINE / "lib", ENGINE / "bin") if d.is_dir()]
@@ -158,6 +159,38 @@ def build_config(a, prepared: dict, gpu, p: dict) -> dict:
                          "model": str(root / prepared["vision_vocab"]), "gpu": True, "max_tokens": 1024,
                          "min_tokens": 256}
     return cfg
+
+
+def watch_parent(pid: int) -> None:
+    """End this server, and the engine under it, when the app that started it is gone (closed from the task
+    manager, crashed): nothing would ever unload the model, and it would hold the graphics card."""
+    import threading
+    import time
+
+    import psutil
+    try:
+        born = psutil.Process(pid).create_time()
+    except psutil.Error:
+        return
+
+    def gone() -> bool:
+        try:
+            return psutil.Process(pid).create_time() != born    # another process may get the number later
+        except psutil.Error:
+            return True
+
+    def loop() -> None:
+        while not gone():
+            time.sleep(2)
+        me = psutil.Process()
+        for child in me.children(recursive=True):
+            try:
+                child.kill()
+            except psutil.Error:
+                pass
+        os._exit(0)
+
+    threading.Thread(target=loop, name="parent-watch", daemon=True).start()
 
 
 class Narrator:
@@ -199,11 +232,11 @@ def main() -> None:
     ap.add_argument("--top-p", type=float, default=0.95)
     ap.add_argument("--top-k", type=int, default=20)
     ap.add_argument("--thinking", default="high")           # the app sets it per request and through POST /settings
-    ap.add_argument("--mtp", choices=["on", "off"], default="on")
     ap.add_argument("--vision", choices=["on", "off"], default="on")
     ap.add_argument("--api-key", default="", help="require this key on /v1/* (empty: any key is accepted)")
     ap.add_argument("--fit", choices=["on", "off"], default="on",
                     help="on: load with a smaller context when the asked one does not fit the free RAM")
+    ap.add_argument("--parent-pid", type=int, default=0, help="stop when this process is gone (the app)")
     ap.add_argument("--print-config", action="store_true", help="write the config, print it and stop")
     a = ap.parse_args()
 
@@ -238,6 +271,8 @@ def main() -> None:
         print(json.dumps(cfg, indent=1))
         return
 
+    if a.parent_pid:
+        watch_parent(a.parent_pid)
     sys.stdout = Narrator(sys.stdout)
     sys.argv = [str(ENGINE / "serve" / "server.py"), "--engine", "strata", "--config", str(cfg_path), "--port", str(a.port)]
     runpy.run_path(sys.argv[0], run_name="__main__")

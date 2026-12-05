@@ -15,7 +15,6 @@ pub struct Settings {
     pub top_p: f64,
     pub top_k: u32,
     pub thinking: String,
-    pub mtp: bool,
     pub vision: bool,
     pub auto_load: bool,
     pub autostart: bool,
@@ -37,7 +36,6 @@ impl Default for Settings {
             top_p: 0.95,
             top_k: 20,
             thinking: "high".into(),
-            mtp: true,
             vision: true,
             auto_load: false,
             autostart: false,
@@ -138,7 +136,6 @@ pub struct ModelState {
 #[derive(Clone, PartialEq, Debug)]
 pub struct LoadKey {
     pub context: u64,
-    pub mtp: bool,
     pub vision: bool,
     /// the key the server enforces, if any
     pub key: Option<String>,
@@ -146,7 +143,7 @@ pub struct LoadKey {
 
 impl LoadKey {
     pub fn of(s: &Settings) -> LoadKey {
-        LoadKey { context: s.context, mtp: s.mtp, vision: s.vision, key: s.require_key.then(|| s.api_key.clone()) }
+        LoadKey { context: s.context, vision: s.vision, key: s.require_key.then(|| s.api_key.clone()) }
     }
 }
 

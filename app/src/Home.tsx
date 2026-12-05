@@ -195,9 +195,6 @@ export function Home(props: { model: ModelState; settings: Settings; onSettings:
             </button>
             {more && (
               <div className="more" style={{ marginTop: 14 }}>
-                <Option title="Faster answers" note="A small helper guesses the next words and the model checks them (MTP). Same answers, sooner.">
-                  <Switch on={settings.mtp} onChange={(v) => set("mtp", v)} label="Faster answers" />
-                </Option>
                 <Option title="Read pictures" note="Lets you attach images in the chat. Uses a little more graphics memory.">
                   <Switch on={settings.vision} onChange={(v) => set("vision", v)} label="Read pictures" />
                 </Option>

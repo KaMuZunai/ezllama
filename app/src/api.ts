@@ -38,7 +38,6 @@ export type Settings = {
   topP: number;
   topK: number;
   thinking: Thinking;
-  mtp: boolean;
   vision: boolean;
   autoLoad: boolean;
   autostart: boolean;
@@ -144,7 +143,7 @@ const mockSteps = (): Step[] =>
 const mock = {
   setup: { installed: q.get("view") !== "setup", running: false, steps: mockSteps(), downloadGb: 36, diskGb: 60 } as SetupState,
   settings: {
-    context: 1048576, temperature: 1.0, topP: 0.95, topK: 20, thinking: "high", mtp: true, vision: true,
+    context: 1048576, temperature: 1.0, topP: 0.95, topK: 20, thinking: "high", vision: true,
     autoLoad: false, autostart: false, closeToTray: true, port: 8080,
     apiKey: "ez-3f9a1c7e52b84d0e9a6f1b2c3d4e5f60", requireKey: false,
   } as Settings,

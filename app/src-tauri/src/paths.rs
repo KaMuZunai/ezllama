@@ -7,7 +7,16 @@ fn location_file() -> PathBuf {
 }
 
 pub fn default_data_dir() -> PathBuf {
-    dirs::data_local_dir().unwrap_or_else(|| PathBuf::from(".")).join("ezllama")
+    let dir = dirs::data_local_dir().unwrap_or_else(|| PathBuf::from(".")).join("ezllama");
+    // The engine opens its files through the C runtime, which on Windows cannot name every path: a user folder
+    // with characters outside the system's code page (C:\Users\<name in another script>) would stop the model
+    // from loading.  Such a PC gets a plain folder on the system drive instead.
+    #[cfg(windows)]
+    if !dir.to_string_lossy().is_ascii() {
+        let drive = std::env::var("SystemDrive").unwrap_or_else(|_| "C:".into());
+        return PathBuf::from(format!("{drive}\\ezllama"));
+    }
+    dir
 }
 
 pub fn data_dir() -> PathBuf {
