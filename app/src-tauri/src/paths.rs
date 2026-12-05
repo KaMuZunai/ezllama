@@ -2,12 +2,16 @@
 //! "Change folder") and is remembered in a small file in the OS config folder.
 use std::path::PathBuf;
 
+/// The app's identifier (tauri.conf.json).  Its folders under the user's local and roaming data are the ones the
+/// Windows uninstaller removes when "Delete the application data" is ticked, so the 55 GB of model go with the app.
+const APP_ID: &str = "com.ezllama.app";
+
 fn location_file() -> PathBuf {
-    dirs::config_dir().unwrap_or_else(|| PathBuf::from(".")).join("ezllama").join("location.json")
+    dirs::config_dir().unwrap_or_else(|| PathBuf::from(".")).join(APP_ID).join("location.json")
 }
 
 pub fn default_data_dir() -> PathBuf {
-    let dir = dirs::data_local_dir().unwrap_or_else(|| PathBuf::from(".")).join("ezllama");
+    let dir = dirs::data_local_dir().unwrap_or_else(|| PathBuf::from(".")).join(APP_ID);
     // The engine opens its files through the C runtime, which on Windows cannot name every path: a user folder
     // with characters outside the system's code page (C:\Users\<name in another script>) would stop the model
     // from loading.  Such a PC gets a plain folder on the system drive instead.

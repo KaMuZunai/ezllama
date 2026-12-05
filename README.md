@@ -55,6 +55,9 @@ Apps that use Anthropic's API can use `http://127.0.0.1:8080` (`/v1/messages`), 
 - **The install stopped.** Open ezllama and press **Continue**. Nothing is downloaded twice.
 - Everything ezllama keeps (the model, logs, settings) is in one folder: More options, **Open folder**.
 
+**Removing it:** uninstall ezllama from Windows' list of apps and tick **Delete the application data** to remove
+the model too (about 55 GB). If you chose your own folder during the install, delete that folder yourself.
+
 ## What is in this repository
 
 | | |
