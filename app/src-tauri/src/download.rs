@@ -17,10 +17,6 @@ pub fn part_path(dest: &Path) -> PathBuf {
     PathBuf::from(s)
 }
 
-/// Bytes of `dest` already on disk (whole or partial).
-pub fn have_bytes(dest: &Path) -> u64 {
-    std::fs::metadata(dest).or_else(|_| std::fs::metadata(part_path(dest))).map(|m| m.len()).unwrap_or(0)
-}
 
 struct Meter {
     last: Instant,
