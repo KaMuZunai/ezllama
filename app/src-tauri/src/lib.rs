@@ -120,9 +120,15 @@ fn unload_model(ctx: State<Shared>) {
     tauri::async_runtime::spawn(model::unload(ctx.inner().clone()));
 }
 
+/// The meters' numbers.  None while the window is hidden in the tray: asking the graphics driver every two seconds
+/// is not something to do behind a game.
 #[tauri::command]
-async fn stats(ctx: State<'_, Shared>) -> Result<model::Stats, String> {
-    Ok(model::stats(ctx.inner().clone()).await)
+async fn stats(app: AppHandle, ctx: State<'_, Shared>) -> Result<Option<model::Stats>, String> {
+    let visible = app.get_webview_window("main").and_then(|w| w.is_visible().ok()).unwrap_or(false);
+    if !visible {
+        return Ok(None);
+    }
+    Ok(Some(model::stats(ctx.inner().clone()).await))
 }
 
 #[tauri::command]

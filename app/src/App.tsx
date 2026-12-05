@@ -77,7 +77,7 @@ export default function App() {
         ) : (
           <>
             <div hidden={tab !== "home"} style={{ height: "100%" }}>
-              <Home model={model} settings={settings} onSettings={changeSettings} />
+              <Home model={model} settings={settings} onSettings={changeSettings} active={tab === "home"} />
             </div>
             <div hidden={tab !== "chat"} style={{ height: "100%" }}>
               <Chat model={model} vision={settings.vision} onGoHome={() => setTab("home")} />

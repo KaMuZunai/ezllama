@@ -1,0 +1,85 @@
+# Tests the published Windows engine package on a Windows machine, as far as that goes without a graphics card:
+# the programs start, the model's real files are prepared, the launcher plans a config, and the server answers
+# through the model's real tokenizer and chat template with a stand-in engine.
+name: smoke
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Engine release tag to test"
+        default: "engine-v1"
+
+permissions:
+  contents: read
+
+env:
+  ENGINE_TAG: ${{ inputs.tag }}
+  HF: https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF/resolve/85a51187d937d87d799be9a10fa30732ee31432c
+  # the workspace drive is small; the model goes on C:
+  WORK: C:\ezllama-smoke
+
+jobs:
+  windows:
+    runs-on: windows-2022
+    timeout-minutes: 90
+    steps:
+      - name: The engine package from the release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          W=$(cygpath -u "$WORK"); mkdir -p "$W/dl" "$W/engine" "$W/data/model/gguf"
+          gh release download "$ENGINE_TAG" --repo "$GITHUB_REPOSITORY" --pattern "ezllama-engine-windows-x64.zip*" --dir "$W/dl"
+          cd "$W/dl" && sha256sum -c ezllama-engine-windows-x64.zip.sha256
+          cd "$W/engine" && unzip -q ../dl/ezllama-engine-windows-x64.zip && rm ../dl/ezllama-engine-windows-x64.zip
+          ls; cat VERSION; echo; cat BUILD.json; ls -la bin
+
+      - name: The programs start (their DLLs are found)
+        shell: cmd
+        run: |
+          %WORK%\engine\bin\strata.exe --help > %WORK%\help.txt 2>&1
+          echo strata.exe exit code %ERRORLEVEL%
+          if %ERRORLEVEL% NEQ 0 exit /b 1
+          findstr /C:"--max-context" %WORK%\help.txt || exit /b 1
+          %WORK%\engine\bin\strata-vision.exe --help
+          echo strata-vision.exe exit code %ERRORLEVEL%
+          if %ERRORLEVEL% LSS 0 exit /b 1
+          exit /b 0
+
+      - name: The model's files (the n-gram table is only named, not read, by the preparation)
+        shell: bash
+        run: |
+          cd "$(cygpath -u "$WORK")/data/model/gguf"
+          curl -sSL --retry 5 --retry-all-errors -C - -O "$HF/UD-IQ4_XS/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf"
+          curl -sSL --retry 5 --retry-all-errors -C - -O "$HF/MTP/mtp-Qwen4-35B-A3B-Q8_0.gguf"
+          : > Qwen4-35B-A3B-UD-IQ4_XS-00002-of-00002.gguf
+          : > mmproj-F16.gguf
+          ls -la
+
+      - name: Prepare the model
+        shell: cmd
+        run: |
+          %WORK%\engine\python\python.exe -u %WORK%\engine\tools\ezllama_prepare.py --model-dir %WORK%\data\model || exit /b 1
+          type %WORK%\data\model\prepared.json
+          dir %WORK%\data\model\pack %WORK%\data\model\pack\tokenizer %WORK%\data\model\mtp-rt %WORK%\data\model\strata
+
+      - name: The launcher plans a config (a 16 GB card stands in)
+        shell: cmd
+        env:
+          EZLLAMA_TEST_GPU: "0, NVIDIA GeForce RTX 5060 Ti, 16311, 15200"
+        run: |
+          %WORK%\engine\python\python.exe -u %WORK%\engine\tools\ezllama_run.py --model-dir %WORK%\data\model --run-dir %WORK%\data\run --context 1048576 --api-key ez-0123456789abcdef --print-config || exit /b 1
+
+      - name: The server answers through the real tokenizer and chat template (a stand-in engine)
+        shell: bash
+        run: |
+          W=$(cygpath -u "$WORK")
+          "$W/engine/python/python.exe" -u "$W/engine/serve/server.py" --engine mock --tokenizer "$W/data/model/pack/tokenizer" --port 8095 > "$W/server.log" 2>&1 &
+          for i in $(seq 1 60); do curl -s -m 2 http://127.0.0.1:8095/health && break; sleep 1; done; echo
+          out=$(curl -s -m 60 -X POST http://127.0.0.1:8095/v1/chat/completions -H "Content-Type: application/json" \
+            -d '{"messages":[{"role":"system","content":"You are helpful."},{"role":"user","content":"Hello there, how are you? Grüße, 你好."}],"max_tokens":64,"reasoning_effort":"high"}')
+          echo "$out"; cat "$W/server.log"
+          echo "$out" | grep -q "Hello from the mock engine" || exit 1
+          curl -s -m 10 -X POST http://127.0.0.1:8095/v1/messages/count_tokens -H "Content-Type: application/json" \
+            -d '{"model":"x","messages":[{"role":"user","content":"Hello there, how are you? Grüße, 你好."}]}'

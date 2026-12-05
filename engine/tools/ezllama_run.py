@@ -53,6 +53,10 @@ def status(text: str) -> None:
 
 def best_gpu():
     """(index, name, total MiB, free MiB) of the NVIDIA card with the most memory, or None."""
+    fake = os.environ.get("EZLLAMA_TEST_GPU")      # tests on a PC without a card: nvidia-smi's line, as it prints it
+    if fake:
+        p = [x.strip() for x in fake.split(",")]
+        return int(p[0]), p[1], int(p[2]), int(p[3])
     try:
         kw = {"creationflags": 0x08000000} if os.name == "nt" else {}
         out = subprocess.run(["nvidia-smi", "--query-gpu=index,name,memory.total,memory.free",

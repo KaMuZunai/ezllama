@@ -44,7 +44,17 @@ jobs:
         with:
           python-version: "3.12"
 
+      # The compiled programs depend only on the engine's C++ and CUDA sources: a change to the Python side (server,
+      # tools) repackages them without compiling again.
+      - name: Compiled programs from an earlier run
+        id: built
+        uses: actions/cache@v4
+        with:
+          path: built
+          key: engine-windows-${{ env.CUDA_ARCHS }}-${{ env.LLAMA_COMMIT }}-${{ hashFiles('engine/src/**', 'engine/include/**', 'engine/CMakeLists.txt', 'engine/cmake/**', 'engine/third_party/**', 'engine/tools/vision/**') }}
+
       - name: CUDA toolkit
+        if: steps.built.outputs.cache-hit != 'true'
         uses: Jimver/cuda-toolkit@v0.2.36
         with:
           cuda: "12.9.1"
@@ -59,6 +69,7 @@ jobs:
           mv "llama.cpp-${LLAMA_COMMIT}" llama.cpp
 
       - name: Build the engine
+        if: steps.built.outputs.cache-hit != 'true'
         shell: cmd
         run: |
           call "C:\Program Files\Microsoft Visual Studio\2022\Enterprise\VC\Auxiliary\Build\vcvars64.bat" || exit /b 1
@@ -68,6 +79,7 @@ jobs:
           cmake --build build --target strata -- -k 0 || exit /b 1
 
       - name: Build the image encoder
+        if: steps.built.outputs.cache-hit != 'true'
         shell: cmd
         run: |
           call "C:\Program Files\Microsoft Visual Studio\2022\Enterprise\VC\Auxiliary\Build\vcvars64.bat" || exit /b 1
@@ -76,11 +88,22 @@ jobs:
             "-DLLAMA_DIR=%GITHUB_WORKSPACE%\llama.cpp" || exit /b 1
           cmake --build build-vision --target strata-vision || exit /b 1
 
+      - name: Keep the compiled programs and NVIDIA's runtime DLLs for the next run
+        if: steps.built.outputs.cache-hit != 'true'
+        shell: cmd
+        run: |
+          mkdir built
+          copy build\strata.exe built\ || exit /b 1
+          copy build-vision\bin\strata-vision.exe built\ || exit /b 1
+          copy "%CUDA_PATH%\bin\cudart64_*.dll" built\ || exit /b 1
+          copy "%CUDA_PATH%\bin\cublas64_*.dll" built\ || exit /b 1
+          copy "%CUDA_PATH%\bin\cublasLt64_*.dll" built\ || exit /b 1
+
       - name: Package
         shell: cmd
         run: |
-          python scripts\package_engine.py --strata build\strata.exe --vision build-vision\bin\strata-vision.exe ^
-            --cuda-libs "%CUDA_PATH%\bin" --llama llama.cpp --tag %ENGINE_TAG% --out out ^
+          python scripts\package_engine.py --strata built\strata.exe --vision built\strata-vision.exe ^
+            --cuda-libs built --llama llama.cpp --tag %ENGINE_TAG% --out out ^
             --build-info "{\"cuda\": \"12.9.1\", \"archs\": \"%CUDA_ARCHS%\"}" || exit /b 1
 
       - uses: actions/upload-artifact@v4

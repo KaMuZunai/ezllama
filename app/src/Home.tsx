@@ -4,23 +4,30 @@ import { Band, KnotSlider, Meter, Option, Segmented, Switch, tokens } from "./co
 
 const PAGES_PER_TOKEN = 0.75 / 300; // a token is about 3/4 of a word, a page about 300 words
 
-export function Home(props: { model: ModelState; settings: Settings; onSettings: (s: Settings) => void }) {
-  const { model, settings, onSettings } = props;
+export function Home(props: {
+  model: ModelState;
+  settings: Settings;
+  onSettings: (s: Settings) => void;
+  active: boolean; // the Model tab is the one showing
+}) {
+  const { model, settings, onSettings, active } = props;
   const [stats, setStats] = useState<Stats | null>(null);
   const [more, setMore] = useState(false);
   const [copied, setCopied] = useState<"" | "url" | "key">("");
   const copyTimer = useRef<number>(0);
 
   useEffect(() => {
+    if (!active) return;
     let live = true;
-    const tick = () => api.stats().then((s) => live && setStats(s)).catch(() => {});
+    // the backend answers null while the window is hidden in the tray: the last numbers stay
+    const tick = () => api.stats().then((s) => live && s && setStats(s)).catch(() => {});
     tick();
     const t = setInterval(tick, 2000);
     return () => {
       live = false;
       clearInterval(t);
     };
-  }, []);
+  }, [active]);
 
   const set = <K extends keyof Settings>(key: K, value: Settings[K]) => onSettings({ ...settings, [key]: value });
   const busy = model.status === "starting" || model.status === "stopping";
