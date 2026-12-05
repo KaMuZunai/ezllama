@@ -41,17 +41,32 @@ jobs:
           cd "$W/engine" && unzip -q ../dl/ezllama-engine-windows-x64.zip && rm ../dl/ezllama-engine-windows-x64.zip
           ls; cat VERSION; echo; cat BUILD.json; ls -la bin
 
-      - name: The programs start (their DLLs are found)
-        shell: cmd
+      # Both programs carry their C++ runtime inside; what they load is Windows itself, NVIDIA's runtime DLLs beside
+      # them, and (the image encoder) nvcuda.dll, which the NVIDIA driver installs.  This machine has no such driver,
+      # so only the engine can be started here.
+      - name: The programs need no DLL that a PC with an NVIDIA driver lacks, and the engine starts
+        shell: bash
         run: |
-          %WORK%\engine\bin\strata.exe --help > %WORK%\help.txt 2>&1
-          echo strata.exe exit code %ERRORLEVEL%
-          if %ERRORLEVEL% NEQ 0 exit /b 1
-          findstr /C:"--max-context" %WORK%\help.txt || exit /b 1
-          %WORK%\engine\bin\strata-vision.exe --help
-          echo strata-vision.exe exit code %ERRORLEVEL%
-          if %ERRORLEVEL% LSS 0 exit /b 1
-          exit /b 0
+          W=$(cygpath -u "$WORK")
+          python -m pip install -q --disable-pip-version-check pefile
+          python - "$WORK" <<'EOF'
+          import sys, pathlib, pefile
+          bin = pathlib.Path(sys.argv[1]) / "engine" / "bin"
+          beside = {p.name.lower() for p in bin.glob("*.dll")}
+          system = {"kernel32.dll", "advapi32.dll"}
+          bad = False
+          for exe, driver in (("strata.exe", set()), ("strata-vision.exe", {"nvcuda.dll"})):
+              pe = pefile.PE(str(bin / exe), fast_load=True)
+              pe.parse_data_directories(directories=[pefile.DIRECTORY_ENTRY["IMAGE_DIRECTORY_ENTRY_IMPORT"]])
+              needs = {e.dll.decode().lower() for e in pe.DIRECTORY_ENTRY_IMPORT}
+              extra = needs - beside - system - driver
+              print(exe, "loads", sorted(needs), "- unexpected:", sorted(extra))
+              bad |= bool(extra)
+          sys.exit(1 if bad else 0)
+          EOF
+          "$W/engine/bin/strata.exe" --help > "$W/help.txt" 2>&1
+          grep -e "--max-context" -e "--kv-resident" -e "--resident-experts" "$W/help.txt"
+          test "$(grep -c -e "--max-context" -e "--kv-resident N" -e "--resident-experts " "$W/help.txt")" -ge 3
 
       - name: The model's files (the n-gram table is only named, not read, by the preparation)
         shell: bash
