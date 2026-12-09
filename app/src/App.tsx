@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState } from "react";
-import { api, ModelState, on, Settings, SetupState } from "./api";
+import { api, ModelState, on, Settings, SetupState, UpdateState } from "./api";
 import { Chat } from "./Chat";
 import { Band, Logo } from "./components";
 import { Home } from "./Home";
 import { Setup } from "./Setup";
+import { UpdateBar } from "./Update";
 
 const STATE_WORDS: Record<ModelState["status"], string> = {
   stopped: "Not loaded",
@@ -17,6 +18,7 @@ export default function App() {
   const [setup, setSetup] = useState<SetupState | null>(null);
   const [settings, setSettings] = useState<Settings | null>(null);
   const [model, setModel] = useState<ModelState | null>(null);
+  const [update, setUpdate] = useState<UpdateState | null>(null);
   const [tab, setTab] = useState<"home" | "chat">("home");
   const [showSetup, setShowSetup] = useState(true);
   const saveTimer = useRef<number>(0);
@@ -28,11 +30,14 @@ export default function App() {
     });
     api.settings().then(setSettings);
     api.modelState().then(setModel);
+    api.updateState().then(setUpdate);
     const offSetup = on<SetupState>("setup", setSetup);
     const offModel = on<ModelState>("model", setModel);
+    const offUpdate = on<UpdateState>("update", setUpdate);
     return () => {
       offSetup();
       offModel();
+      offUpdate();
     };
   }, []);
 
@@ -71,13 +76,14 @@ export default function App() {
           </>
         )}
       </header>
+      {!inSetup && update && <UpdateBar update={update} />}
       <main className="view">
         {inSetup ? (
           <Setup state={setup} onDone={() => setShowSetup(false)} />
         ) : (
           <>
             <div hidden={tab !== "home"} style={{ height: "100%" }}>
-              <Home model={model} settings={settings} onSettings={changeSettings} active={tab === "home"} />
+              <Home model={model} settings={settings} onSettings={changeSettings} active={tab === "home"} update={update} />
             </div>
             <div hidden={tab !== "chat"} style={{ height: "100%" }}>
               <Chat model={model} vision={settings.vision} onGoHome={() => setTab("home")} />

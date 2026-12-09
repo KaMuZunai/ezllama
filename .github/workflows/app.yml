@@ -8,6 +8,7 @@ on:
     tags: ["v*"]
     paths:
       - "app/**"
+      - "scripts/make_manifest.py"
       - ".github/workflows/app.yml"
 
 permissions:
@@ -110,6 +111,49 @@ jobs:
             $p = Start-Process -FilePath (Join-Path $data "engine\bin\strata.exe") -ArgumentList "--help" -Wait -PassThru -NoNewWindow -RedirectStandardOutput "$env:RUNNER_TEMP\help.txt" -RedirectStandardError "$env:RUNNER_TEMP\help-err.txt"
             if ($p.ExitCode -ne 0) { throw "the installed engine does not start (exit code $($p.ExitCode))" }
             Write-Host "the engine starts"
+
+            # An update, as the app does it.  A local server offers "version 99.0.0" (this same installer); the
+            # installed engine is given build number 0, lower than any published one.  --update presses the button: the
+            # engine package is replaced, the installer is downloaded, checked and run unattended, and the app
+            # comes back by itself.  uninstall.exe is removed first: only an installer that ran puts it back.
+            $serve = Join-Path $env:RUNNER_TEMP "update"
+            New-Item -ItemType Directory -Force $serve | Out-Null
+            Copy-Item $setup.FullName (Join-Path $serve "setup.exe")
+            python scripts/make_manifest.py --installer (Join-Path $serve "setup.exe") --version 99.0.0 --notes-file app/WHATSNEW.txt --url http://127.0.0.1:8123/setup.exe --out (Join-Path $serve "latest.json")
+            Start-Process -FilePath python -ArgumentList "-m", "http.server", "8123", "--bind", "127.0.0.1", "--directory", $serve -WindowStyle Hidden
+            $build = Join-Path $data "engine\BUILD.json"
+            $b0 = Get-Content $build -Raw | ConvertFrom-Json
+            $published = (Invoke-WebRequest -UseBasicParsing -SkipHttpErrorCheck "https://github.com/$env:GITHUB_REPOSITORY/releases/download/engine-v1/ezllama-engine-windows-x64.json")
+            $b0 | Add-Member -NotePropertyName build -NotePropertyValue 0 -Force
+            $b0 | ConvertTo-Json | Set-Content $build
+            New-Item -ItemType Directory -Force (Join-Path $data "model") | Out-Null
+            Set-Content (Join-Path $data "model\prepared.json") "{}"      # "installed": the engine is looked at
+            Remove-Item (Join-Path $dir "uninstall.exe")
+            $env:EZLLAMA_UPDATE_URL = "http://127.0.0.1:8123/latest.json"
+            $first = (Start-Process -FilePath $exe -ArgumentList "--update" -PassThru).Id
+            $back = $null
+            foreach ($i in 1..120) {
+              Start-Sleep -Seconds 5
+              $now = Get-Process ezllama -ErrorAction SilentlyContinue | Where-Object { $_.Id -ne $first }
+              if ($now -and (Test-Path (Join-Path $dir "uninstall.exe"))) { $back = $now; break }
+            }
+            Start-Sleep -Seconds 25
+            $g.CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size)
+            $bmp.Save("$env:GITHUB_WORKSPACE\updated.png")
+            Get-Content (Join-Path $data "update.log") -ErrorAction SilentlyContinue | Out-Host
+            Get-ChildItem (Join-Path $data "downloads") -ErrorAction SilentlyContinue | Out-Host
+            if (!$back) { throw "the update did not bring the app back within ten minutes" }
+            Write-Host "the installer ran and the app is back (process $($back.Id), was $first)"
+            if ($published.StatusCode -eq 200) {
+              $want = ($published.Content | ConvertFrom-Json).build
+              $got = (Get-Content $build -Raw | ConvertFrom-Json).build
+              if ($got -ne $want) { throw "the engine was not updated: it is build $got, the published one is build $want" }
+              Write-Host "the engine package was replaced by the published one (build $want)"
+            } else {
+              Write-Host "no engine description is published yet: the engine part of the update was not tested"
+            }
+            Get-Process ezllama -ErrorAction SilentlyContinue | Stop-Process -Force
+            Start-Sleep -Seconds 2
             Remove-Item -Recurse -Force $data
           }
 
@@ -125,6 +169,7 @@ jobs:
           path: |
             window.png
             install.png
+            updated.png
             diagnose.json
           if-no-files-found: ignore
           retention-days: 30
@@ -136,6 +181,12 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           tag="${GITHUB_REF_NAME}"
-          sed "s/VERSION/${tag#v}/g" .github/release-notes.md > notes.md
+          exe=$(ls app/src-tauri/target/release/bundle/nsis/*.exe | head -1)
+          { cat app/WHATSNEW.txt; echo; sed "s/VERSION/${tag#v}/g" .github/release-notes.md; } > notes.md
           gh release view "$tag" >/dev/null 2>&1 || gh release create "$tag" --latest --title "ezllama ${tag#v}" --notes-file notes.md
-          gh release upload "$tag" app/src-tauri/target/release/bundle/nsis/*.exe --clobber
+          # the same installer under a name that does not change: releases/latest/download/ezllama-setup.exe
+          cp "$exe" ezllama-setup.exe
+          gh release upload "$tag" "$exe" ezllama-setup.exe --clobber
+          # last, what installed apps read to learn of this version (they find the installer already there)
+          python scripts/make_manifest.py --installer "$exe" --version "${tag#v}" --notes-file app/WHATSNEW.txt --out latest.json
+          gh release upload "$tag" latest.json --clobber

@@ -6,6 +6,7 @@ mod setup;
 mod state;
 mod system;
 mod tray;
+mod update;
 
 use std::collections::HashMap;
 use std::sync::atomic::AtomicBool;
@@ -111,6 +112,9 @@ fn load_model(ctx: State<Shared>) -> Result<(), String> {
     if !ctx.setup.lock().unwrap().installed {
         return Err("Finish the install first.".into());
     }
+    if matches!(ctx.update.lock().unwrap().status.as_str(), "updating" | "restarting") {
+        return Err("ezllama is updating. The model can be loaded when that is done.".into());
+    }
     tauri::async_runtime::spawn(model::load(ctx.inner().clone()));
     Ok(())
 }
@@ -151,6 +155,28 @@ fn open_data_dir(app: AppHandle) {
 #[tauri::command]
 fn open_log(app: AppHandle) {
     let _ = app.opener().open_path(model::server_log().to_string_lossy(), None::<&str>);
+}
+
+#[tauri::command]
+fn update_state(ctx: State<Shared>) -> update::UpdateState {
+    ctx.update.lock().unwrap().clone()
+}
+
+#[tauri::command]
+fn check_updates(ctx: State<Shared>) {
+    tauri::async_runtime::spawn(update::check(ctx.inner().clone(), true));
+}
+
+#[tauri::command]
+fn apply_update(ctx: State<Shared>) {
+    tauri::async_runtime::spawn(update::apply(ctx.inner().clone()));
+}
+
+/// Where a newer version can be downloaded by hand (what the banner offers where the app cannot install it).
+#[tauri::command]
+fn open_update_page(app: AppHandle, ctx: State<Shared>) {
+    let page = ctx.update.lock().unwrap().page.clone();
+    let _ = app.opener().open_url(page, None::<&str>);
 }
 
 /// Unloads the model and ends the app.
@@ -235,6 +261,7 @@ pub fn run() {
                 model_op: tokio::sync::Mutex::new(()),
                 chats: Mutex::new(HashMap::new()),
                 last_tps: Mutex::new(None),
+                update: Mutex::new(update::UpdateState::new()),
                 http: reqwest::Client::builder()
                     .user_agent("ezllama")
                     .connect_timeout(std::time::Duration::from_secs(20))
@@ -253,6 +280,11 @@ pub fn run() {
             if !installed && std::env::args().any(|a| a == "--install") {
                 // the install without the button: the build's test starts it this way
                 tauri::async_runtime::spawn(setup::run(ctx.clone()));
+            }
+            if std::env::args().any(|a| a == "--update") {
+                update::at_start(ctx.clone());
+            } else {
+                update::watch(ctx.clone());
             }
             if settings.auto_load && installed {
                 tauri::async_runtime::spawn(model::load(ctx));
@@ -285,7 +317,11 @@ pub fn run() {
             chat_send,
             chat_stop,
             open_data_dir,
-            open_log
+            open_log,
+            update_state,
+            check_updates,
+            apply_update,
+            open_update_page
         ])
         .build(tauri::generate_context!())
         .expect("error while building ezllama");

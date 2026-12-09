@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
-import { api, CONTEXT_STEPS, ModelState, Settings, Stats } from "./api";
+import { api, CONTEXT_STEPS, ModelState, Settings, Stats, UpdateState } from "./api";
 import { Band, KnotSlider, Meter, Option, Segmented, Switch, tokens } from "./components";
+import { UpdateLine } from "./Update";
 
 const PAGES_PER_TOKEN = 0.75 / 300; // a token is about 3/4 of a word, a page about 300 words
 
@@ -9,8 +10,9 @@ export function Home(props: {
   settings: Settings;
   onSettings: (s: Settings) => void;
   active: boolean; // the Model tab is the one showing
+  update: UpdateState | null;
 }) {
-  const { model, settings, onSettings, active } = props;
+  const { model, settings, onSettings, active, update } = props;
   const [stats, setStats] = useState<Stats | null>(null);
   const [more, setMore] = useState(false);
   const [copied, setCopied] = useState<"" | "url" | "key">("");
@@ -235,6 +237,7 @@ export function Home(props: {
                     onChange={(e) => set("topK", Math.round(clamp(Number(e.target.value), 1, 200)))}
                   />
                 </Option>
+                <UpdateLine update={update} />
                 <Option title="Files and logs">
                   <button className="link" onClick={() => api.openDataDir()}>
                     Open folder

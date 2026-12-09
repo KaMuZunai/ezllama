@@ -1,0 +1,1 @@
+ezllama now tells you when a newer version is there and installs it with one button.

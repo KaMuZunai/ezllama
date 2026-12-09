@@ -67,6 +67,21 @@ export type Stats = {
   busy: boolean;
 };
 
+export type UpdateState = {
+  current: string; // the version that is running
+  status: "idle" | "checking" | "updating" | "restarting";
+  appVersion: string | null; // a newer app version
+  appInstallable: boolean; // this app can install it itself (Windows)
+  engine: boolean; // a newer engine package
+  notes: string;
+  downloadMb: number;
+  detail: string; // while updating: what is happening
+  progress: number | null;
+  error: string | null;
+  checked: boolean; // a check reached the server since the app started
+  page: string;
+};
+
 export type ChatPart = { type: "text"; text: string } | { type: "image_url"; image_url: { url: string } };
 export type ChatMessage = { role: "system" | "user" | "assistant"; content: string | ChatPart[] };
 export type ChatEvent =
@@ -114,6 +129,10 @@ export const api = {
   chatStop: (id: string) => call<void>("chat_stop", { id }),
   openDataDir: () => call<void>("open_data_dir"),
   openLog: () => call<void>("open_log"),
+  updateState: () => call<UpdateState>("update_state"),
+  checkUpdates: () => call<void>("check_updates"),
+  applyUpdate: () => call<void>("apply_update"),
+  openUpdatePage: () => call<void>("open_update_page"),
 };
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -152,6 +171,24 @@ const mock = {
     needsReload: false, note: q.get("note") ?? "",
   } as ModelState,
 };
+// ?update=app | engine | both | page (an app version this build cannot install itself) | busy | error
+const mockUpdate: UpdateState = {
+  current: "0.1.1", status: "idle", appVersion: null, appInstallable: true, engine: false, notes: "", downloadMb: 0,
+  detail: "", progress: null, error: null, checked: false, page: "",
+};
+{
+  const u = q.get("update");
+  if (u === "app" || u === "both" || u === "page" || u === "busy" || u === "error") {
+    Object.assign(mockUpdate, {
+      appVersion: "0.2.0", notes: "Long conversations are read correctly now, and the model loads faster.", downloadMb: 3,
+    });
+  }
+  if (u === "engine" || u === "both") Object.assign(mockUpdate, { engine: true, downloadMb: mockUpdate.downloadMb + 758 });
+  if (u === "page") mockUpdate.appInstallable = false;
+  if (u === "busy") Object.assign(mockUpdate, { status: "updating", detail: "Downloading the engine", progress: 0.37 });
+  if (u === "error") mockUpdate.error = "The update didn't finish: the update server could not be reached. Is this PC online?";
+}
+
 if (q.get("view") === "setup" && q.get("at")) {
   const at = Number(q.get("at"));
   mock.setup.running = true;
@@ -251,6 +288,29 @@ async function mockCall<T>(cmd: string, args?: Record<string, unknown>): Promise
         }
         emit("chat", { id, kind: "text", text: words[i++] + " " });
       }, 40);
+      return r(undefined);
+    }
+    case "update_state":
+      return r({ ...mockUpdate });
+    case "check_updates":
+      Object.assign(mockUpdate, { status: "checking" });
+      emit("update", { ...mockUpdate });
+      setTimeout(() => {
+        Object.assign(mockUpdate, { status: "idle", checked: true });
+        emit("update", { ...mockUpdate });
+      }, 900);
+      return r(undefined);
+    case "apply_update": {
+      let p = 0;
+      const t = setInterval(() => {
+        p += 0.05;
+        Object.assign(mockUpdate, { status: "updating", detail: "Downloading the engine", progress: Math.min(p, 1), error: null });
+        if (p >= 1) {
+          clearInterval(t);
+          Object.assign(mockUpdate, { status: "idle", engine: false, appVersion: null, detail: "", progress: null });
+        }
+        emit("update", { ...mockUpdate });
+      }, 150);
       return r(undefined);
     }
     default:

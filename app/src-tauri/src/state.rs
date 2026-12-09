@@ -165,6 +165,7 @@ pub struct Ctx {
     pub model_op: tokio::sync::Mutex<()>,
     pub chats: Mutex<HashMap<String, Arc<AtomicBool>>>,
     pub last_tps: Mutex<Option<f64>>,
+    pub update: Mutex<crate::update::UpdateState>,
     pub http: reqwest::Client,
 }
 
@@ -174,6 +175,11 @@ impl Ctx {
     pub fn emit_setup(&self) {
         let s = self.setup.lock().unwrap().clone();
         let _ = self.app.emit("setup", s);
+    }
+
+    pub fn emit_update(&self) {
+        let u = self.update.lock().unwrap().clone();
+        let _ = self.app.emit("update", u);
     }
 
     pub fn emit_model(&self) {

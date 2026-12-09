@@ -137,8 +137,8 @@ button {
 /* ---- shell ------------------------------------------------------------------------------------------------- */
 .app {
   height: 100%;
-  display: grid;
-  grid-template-rows: auto auto 1fr;
+  display: flex;
+  flex-direction: column;
 }
 
 .top {
@@ -213,8 +213,72 @@ button {
 }
 
 .view {
+  flex: 1;
   min-height: 0;
   overflow: auto;
+}
+
+/* ---- the update strip, under the header ------------------------------------------------------------------- */
+.update {
+  display: flex;
+  align-items: center;
+  gap: 20px;
+  padding: 11px 28px;
+  background: rgb(55 179 165 / 0.1);
+  border-bottom: 1px solid rgb(55 179 165 / 0.28);
+  font-size: 14px;
+}
+.update-text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 12px;
+}
+.update-text b {
+  font-family: var(--display);
+  font-size: 15px;
+  color: var(--teal);
+  white-space: nowrap;
+}
+.update-text span {
+  color: var(--wool-2);
+  max-width: 76ch;
+}
+.update-acts {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  white-space: nowrap;
+}
+.update-acts .btn {
+  padding: 7px 14px;
+}
+.update-acts .link {
+  color: var(--wool-2);
+  text-decoration-color: rgb(188 174 192 / 0.4);
+  font-weight: 500;
+}
+.update.failed {
+  background: rgb(240 122 92 / 0.1);
+  border-color: rgb(240 122 92 / 0.3);
+}
+.update.failed .update-text b {
+  color: var(--ember);
+}
+.update.busy {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 9px;
+  padding-bottom: 13px;
+}
+.update.busy .band {
+  height: 8px;
+  background-size: 16px 8px;
+}
+.update.busy .band > i {
+  background-size: 16px 8px;
 }
 
 /* ---- buttons ----------------------------------------------------------------------------------------------- */
@@ -261,6 +325,10 @@ button {
 }
 .link:hover {
   text-decoration-color: currentColor;
+}
+.link:disabled {
+  opacity: 0.5;
+  cursor: default;
 }
 
 /* ---- setup ------------------------------------------------------------------------------------------------- */

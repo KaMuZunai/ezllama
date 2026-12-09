@@ -80,7 +80,7 @@ fn file_done(f: &ModelFile) -> bool {
     std::fs::metadata(&p).map(|m| m.len() == f.size).unwrap_or(false) && ok_mark(&p).exists()
 }
 
-fn engine_asset() -> String {
+pub fn engine_asset() -> String {
     format!("ezllama-engine-{}-x64.zip", if cfg!(windows) { "windows" } else { "linux" })
 }
 
@@ -201,44 +201,92 @@ pub fn cancel(ctx: &Shared) {
 
 // ---- the engine --------------------------------------------------------------------------------------------
 
+/// Where the engine package comes from: the engine release.  EZLLAMA_ENGINE_BASE points a test at another place.
+pub fn engine_base() -> String {
+    match std::env::var("EZLLAMA_ENGINE_BASE") {
+        Ok(b) if !b.is_empty() => format!("{}/", b.trim_end_matches('/')),
+        _ => format!("https://github.com/{REPO}/releases/download/{ENGINE_TAG}/"),
+    }
+}
+
+/// The installed engine package's build number (its BUILD.json).  Packages from before the numbers count as 0.
+pub fn engine_build() -> u64 {
+    std::fs::read_to_string(paths::engine_dir().join("BUILD.json"))
+        .ok()
+        .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok())
+        .and_then(|v| v.get("build")?.as_u64())
+        .unwrap_or(0)
+}
+
 async fn engine_step(ctx: &Shared, cancel: &AtomicBool) -> Result<()> {
-    let base = format!("https://github.com/{REPO}/releases/download/{ENGINE_TAG}/");
+    let c = ctx.clone();
+    install_engine(&ctx.http, cancel, |detail, done, total, speed| {
+        if total > 0 {
+            progress(&c, "engine", detail, done, total, speed);
+        } else {
+            update(&c, "engine", |s| {
+                s.detail = detail.into();
+                s.progress = None;
+                s.bytes_total = 0;
+            });
+        }
+    })
+    .await
+}
+
+/// Downloads the engine package, checks it and puts it in place of the one that is there.  `on(what, done, total,
+/// bytes per second)` reports; a total of 0 means "no bar for this part".  Used by the install and by an update.
+pub async fn install_engine(
+    http: &reqwest::Client,
+    cancel: &AtomicBool,
+    mut on: impl FnMut(&str, u64, u64, f64),
+) -> Result<()> {
+    let base = engine_base();
     let asset = engine_asset();
     let downloads = paths::data_dir().join("downloads");
     let zip = downloads.join(&asset);
-    let c = ctx.clone();
-    download::fetch(&ctx.http, &format!("{base}{asset}"), &zip, None, cancel, |d, t, s| {
-        progress(&c, "engine", "Downloading", d, t, s)
-    })
-    .await
-    .context("The engine could not be downloaded")?;
-
-    // the release carries the archive's SHA-256 next to it
-    let want = ctx.http.get(format!("{base}{asset}.sha256")).send().await?.error_for_status()?.text().await?;
+    // the release carries the archive's SHA-256 next to it; a copy left by an earlier try that is not this archive
+    // (the package was rebuilt since) is fetched again
+    let want = http.get(format!("{base}{asset}.sha256")).send().await?.error_for_status()?.text().await?;
     let want = want.split_whitespace().next().unwrap_or("").to_lowercase();
-    let c = ctx.clone();
-    let got = download::sha256(&zip, cancel, |d, t| progress(&c, "engine", "Checking the download", d, t, 0.0)).await?;
+    if zip.exists() && download::sha256(&zip, cancel, |d, t| on("Checking the download", d, t, 0.0)).await? != want {
+        std::fs::remove_file(&zip).ok();
+    }
+    download::fetch(http, &format!("{base}{asset}"), &zip, None, cancel, |d, t, s| on("Downloading", d, t, s))
+        .await
+        .context("The engine could not be downloaded")?;
+    let got = download::sha256(&zip, cancel, |d, t| on("Checking the download", d, t, 0.0)).await?;
     if want != got {
         std::fs::remove_file(&zip).ok();
         bail!("The engine download was damaged on the way. Try again.");
     }
 
-    update(ctx, "engine", |s| {
-        s.detail = "Unpacking".into();
-        s.progress = None;
-        s.bytes_total = 0;
-    });
+    on("Unpacking", 0, 0, 0.0);
     let dest = paths::engine_dir();
     let fresh = paths::data_dir().join("engine.new");
     let (z, f) = (zip.clone(), fresh.clone());
     tokio::task::spawn_blocking(move || unzip(&z, &f)).await??;
+    std::fs::write(fresh.join("VERSION"), ENGINE_TAG)?;
     if dest.exists() {
-        std::fs::remove_dir_all(&dest).context("The old engine could not be replaced (is the model still loaded?)")?;
+        remove_dir_patiently(&dest).context("The old engine could not be replaced (is the model still loaded?)")?;
     }
     download::rename_patiently(&fresh, &dest).context("The engine could not be put in place")?;
-    std::fs::write(dest.join("VERSION"), ENGINE_TAG)?;
     std::fs::remove_file(&zip).ok();
     Ok(())
+}
+
+/// remove_dir_all(), tried again for a few seconds: a program of the old engine that was just stopped may still be
+/// on its way out, and Windows does not delete a program that runs.
+fn remove_dir_patiently(dir: &Path) -> std::io::Result<()> {
+    let mut tried = 0;
+    loop {
+        match std::fs::remove_dir_all(dir) {
+            Ok(()) => return Ok(()),
+            Err(e) if tried >= 40 || !dir.exists() => return if dir.exists() { Err(e) } else { Ok(()) },
+            Err(_) => std::thread::sleep(std::time::Duration::from_millis(250)),
+        }
+        tried += 1;
+    }
 }
 
 fn unzip(zip: &Path, dest: &Path) -> Result<()> {

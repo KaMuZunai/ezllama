@@ -5,7 +5,7 @@ needs to run, so nothing has to be installed on the PC it goes to.
     python scripts/package_engine.py --strata build/strata.exe --vision build-vision/bin/strata-vision.exe \
         --cuda-libs "C:/.../CUDA/v12.9/bin" --llama third_party/llama.cpp --tag engine-v1 --out out
 
-The package (a folder, then <out>/ezllama-engine-<os>-x64.zip and its .sha256):
+The package (a folder, then <out>/ezllama-engine-<os>-x64.zip, its .sha256 and a .json that describes it):
     bin/           strata, strata-vision (Windows: with NVIDIA's CUDA runtime DLLs beside them)
     lib/           Linux: NVIDIA's CUDA runtime libraries
     python/        a private Python (python-build-standalone) with the server's packages installed
@@ -104,7 +104,10 @@ def main() -> None:
         shutil.rmtree(cache, ignore_errors=True)
 
     (pkg / "VERSION").write_text(a.tag)
-    info = {"tag": a.tag, "os": "windows" if WINDOWS else "linux", **json.loads(a.build_info)}
+    # "build" is the number installed apps compare: they offer a published package as an update when its number is
+    # higher than the installed one's.  Raise engine/PACKAGE_BUILD when a package should reach the PCs that have one.
+    build = int((ENGINE / "PACKAGE_BUILD").read_text().strip())
+    info = {"tag": a.tag, "build": build, "os": "windows" if WINDOWS else "linux", **json.loads(a.build_info)}
     try:
         info["commit"] = subprocess.run(["git", "rev-parse", "HEAD"], capture_output=True, text=True, cwd=ROOT).stdout.strip()
     except OSError:
@@ -129,6 +132,9 @@ def main() -> None:
         while chunk := f.read(1 << 22):
             h.update(chunk)
     (a.out / f"{name}.zip.sha256").write_text(f"{h.hexdigest()}  {name}.zip\n", newline="\n")    # as sha256sum reads it
+    # what the app reads when it looks for updates: this package's build number (and its size, to say it)
+    described = {**info, "sha256": h.hexdigest(), "size": out_zip.stat().st_size}
+    (a.out / f"{name}.json").write_text(json.dumps(described, indent=1) + "\n", newline="\n")
     print(f"{out_zip}: {out_zip.stat().st_size / 1e6:.0f} MB, sha256 {h.hexdigest()}")
 
 

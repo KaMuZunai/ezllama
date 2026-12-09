@@ -31,6 +31,16 @@ right-click it to unload the model or quit.
 | **Thinking** | How long the model reasons before it answers: off, quick, thorough or maximum. |
 | **More options** | Reading pictures, loading the model when ezllama opens, opening ezllama when the PC starts, Top-P and Top-K, and whether other apps must send the API key. |
 
+## Updates
+
+ezllama looks for a newer version when it starts and every six hours after that. When there is one, a strip under
+the header says so, and **Update now** installs it: the model is unloaded, the new version is downloaded and
+checked, and ezllama opens again by itself. Nothing is installed without that button. **Check for updates** under
+More options looks right away.
+
+Two things are updated this way: the app, and the engine it downloaded at the install. The model's files stay as
+they are. To look for updates, the app asks GitHub for two small files; it sends nothing about you or the PC.
+
 ## Using it from other apps
 
 Any app that can talk to an "OpenAI-compatible" server can use the model. The **Model** tab shows the two things
@@ -77,10 +87,13 @@ answers) and image encoder. The model's n-gram table stays on the SSD and is rea
 
 The Windows engine package and the installer are built by GitHub Actions (`.github/workflows`): `engine.yml`
 compiles the engine with MSVC and CUDA 12.9 for RTX 30, 40 and 50 cards and attaches the package to the `engine-v1`
-release; `app.yml` builds the installer, and a tag `v*` publishes it.
+release; `app.yml` builds the installer, and a tag `v*` publishes it together with `latest.json`
+(`scripts/make_manifest.py`), the file installed apps read to learn of the version. `app/WHATSNEW.txt` is the
+sentence they show about it.
 
 GitHub's Windows machines have no graphics card, so the tests there stop short of loading the model. `app.yml`
-installs the installer, starts the app, lets it install the engine package and uninstalls it. `smoke.yml` prepares
+installs the installer, starts the app, lets it install the engine package, has it update itself from a local
+server, and uninstalls it. `smoke.yml` prepares
 the model's real files with the Windows package and runs the server with a stand-in engine. Loading the model and
 chatting are tested on Linux, on an RTX 5080 with 16 GB (`docs/TUNING.md`).
 

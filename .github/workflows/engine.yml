@@ -112,6 +112,7 @@ jobs:
           path: |
             out/ezllama-engine-windows-x64.zip
             out/ezllama-engine-windows-x64.zip.sha256
+            out/ezllama-engine-windows-x64.json
           compression-level: 0
           retention-days: 14
 
@@ -123,4 +124,6 @@ jobs:
         run: |
           gh release view "$ENGINE_TAG" >/dev/null 2>&1 || gh release create "$ENGINE_TAG" --latest=false --title "Engine ($ENGINE_TAG)" \
             --notes "The engine package the ezllama app downloads on its first run. Not meant to be installed by hand."
+          # the description last: an app that sees the new one finds the package it describes
           gh release upload "$ENGINE_TAG" out/ezllama-engine-windows-x64.zip out/ezllama-engine-windows-x64.zip.sha256 --clobber
+          gh release upload "$ENGINE_TAG" out/ezllama-engine-windows-x64.json --clobber
