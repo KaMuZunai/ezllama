@@ -1,1 +1,1 @@
-ezllama is now available for Linux too. On Windows, this version changes nothing you would notice.
+ezllama is now available for Linux too.
