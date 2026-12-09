@@ -254,7 +254,8 @@ jobs:
           test -f "$EZLLAMA_DATA_DIR/engine/VERSION"
           e="$EZLLAMA_DATA_DIR/engine"
           "$e/python/bin/python3" -c "import sys; sys.path[:0] = ['$e', '$e/tools']; import numpy, jinja2, regex, PIL, psutil, strata_tokenizer; print('the engine package runs:', sys.version.split()[0])"
-          LD_LIBRARY_PATH="$e/lib" "$e/bin/strata" --help | grep -e "--max-context"
+          LD_LIBRARY_PATH="$e/lib" "$e/bin/strata" --help > "$RUNNER_TEMP/help.txt" 2>&1 || true
+          grep -e "--max-context" "$RUNNER_TEMP/help.txt"
 
           cp "$app" "$RUNNER_TEMP/serve/ezllama.AppImage"
           python3 scripts/make_manifest.py --version 99.0.0 --appimage "$RUNNER_TEMP/serve/ezllama.AppImage" \

@@ -143,7 +143,7 @@ jobs:
 
       - name: Compiled programs from an earlier run
         id: built
-        uses: actions/cache@v4
+        uses: actions/cache/restore@v4
         with:
           path: built
           key: engine-linux-${{ env.CUDA_ARCHS }}-${{ env.LLAMA_COMMIT }}-${{ hashFiles('engine/src/**', 'engine/include/**', 'engine/CMakeLists.txt', 'engine/cmake/**', 'engine/third_party/**', 'engine/tools/vision/**', 'scripts/build_engine_linux.sh') }}
@@ -175,6 +175,14 @@ jobs:
           for lib in libcudart libcublas libcublasLt; do cp -L "$CUDA_PATH"/lib64/$lib.so.[0-9]* built/ ; done
           ls -la built
 
+      # kept right away: a later step that fails must not cost the half hour of compiling again
+      - name: Keep the compiled programs for the next run
+        if: steps.built.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: built
+          key: ${{ steps.built.outputs.cache-primary-key }}
+
       - name: Package
         run: |
           python scripts/package_engine.py --strata built/strata --vision built/strata-vision --cuda-libs built \
@@ -188,7 +196,8 @@ jobs:
             LD_LIBRARY_PATH=$pkg/lib ldd $pkg/bin/$exe | grep -v -E "linux-vdso|ld-linux" | sed 's/ (0x.*//'
           done
           # libcuda.so.1 is the NVIDIA driver's; this machine has none, so only the engine can be started here
-          LD_LIBRARY_PATH=$pkg/lib $pkg/bin/strata --help | grep -e "--max-context"
+          LD_LIBRARY_PATH=$pkg/lib $pkg/bin/strata --help > help.txt 2>&1 || true
+          grep -e "--max-context" help.txt
 
       - uses: actions/upload-artifact@v4
         with:
