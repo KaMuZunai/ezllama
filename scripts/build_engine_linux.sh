@@ -32,6 +32,9 @@ cmake -G Ninja -S engine/tools/vision -B "$BUILD/vision" -DCMAKE_BUILD_TYPE=Rele
   -DLLAMA_DIR="$LLAMA_DIR" "${compilers[@]}" "${static[@]}"
 cmake --build "$BUILD/vision" --target strata-vision
 
+# BUILD_ONLY=1: the caller packages (the CI job keeps the compiled programs between runs)
+[ -n "${BUILD_ONLY:-}" ] && exit 0
+
 python3 scripts/package_engine.py --strata "$BUILD/engine/strata" --vision "$BUILD/vision/bin/strata-vision" \
   --cuda-libs "$CUDA_HOME/lib64" --llama "$LLAMA_DIR" --tag "$TAG" --out out \
   --build-info "{\"cuda\": \"$("$CUDA_HOME/bin/nvcc" --version | grep -o 'release [0-9.]*' | cut -d' ' -f2)\", \"archs\": \"$ARCHS\"}"
