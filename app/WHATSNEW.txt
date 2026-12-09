@@ -1,1 +1,1 @@
-ezllama now tells you when a newer version is there and installs it with one button.
+ezllama is now available for Linux too. On Windows, this version changes nothing you would notice.

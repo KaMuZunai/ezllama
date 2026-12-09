@@ -368,6 +368,13 @@ pub fn engine_python(script: &str) -> tokio::process::Command {
         .env_remove("PYTHONPATH")
         .stdin(Stdio::null())
         .kill_on_drop(true);
+    // the engine runs with the system's libraries, not with the ones an AppImage brings for the app
+    for (key, value) in crate::system::outside_appimage() {
+        match value {
+            Some(v) => c.env(key, v),
+            None => c.env_remove(key),
+        };
+    }
     #[cfg(windows)]
     c.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
     c

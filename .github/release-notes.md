@@ -6,3 +6,8 @@ Windows may say it does not know the app, because the installer is not signed: c
 
 It needs Windows 10 or 11, an NVIDIA RTX card with 16 GB of memory, 32 GB of RAM, 60 GB of free space on an SSD
 and a current NVIDIA driver. The [README](https://github.com/KaMuZunai/ezllama#readme) has the rest.
+
+
+**Linux:** `curl -fsSL https://raw.githubusercontent.com/KaMuZunai/ezllama/main/scripts/install-linux.sh | sh`
+puts the AppImage in `~/.local/bin` and in the app menu. The `.AppImage`, `.deb` and `.rpm` below are the same
+app for installing by hand.

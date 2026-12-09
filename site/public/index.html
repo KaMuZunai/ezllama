@@ -110,6 +110,12 @@ dd { margin: 0; }
 .know p { margin: 0 0 18px; max-width: 36em; color: var(--wool-2); }
 .know b { color: var(--wool); font-weight: 650; }
 
+.prose { margin: 0 0 16px; max-width: 40em; color: var(--wool-2); }
+code { font: 14px/1.5 ui-monospace, "Cascadia Mono", Consolas, monospace; color: var(--wool); }
+.prose code { background: var(--loom-2); padding: 2px 6px; border-radius: 5px; }
+pre { margin: 0 0 18px; padding: 16px 18px; background: var(--loom-2); border: 1px solid var(--loom-3); border-radius: 10px; overflow-x: auto; }
+pre code { white-space: pre; }
+
 .settings { display: grid; grid-template-columns: minmax(0, 6fr) minmax(0, 5fr); gap: clamp(28px, 5vw, 72px); align-items: center; }
 .settings p { margin: 0 0 14px; max-width: 32em; color: var(--wool-2); }
 
@@ -150,6 +156,7 @@ footer { padding-block: 30px 44px; border-top: 1px solid var(--loom-3); font-siz
           answers questions, writes code and reads pictures. Nothing you type leaves the PC.</p>
         <a class="get" href="https://github.com/KaMuZunai/ezllama/releases/latest/download/ezllama-setup.exe">Download for Windows</a>
         <p class="under"><span id="version">A 3&nbsp;MB installer.</span> The app then downloads the model itself, about 35&nbsp;GB.</p>
+        <p class="under">On Linux? <a href="#linux">One command installs it.</a></p>
       </div>
       <figure>
         <img class="shot" src="img/chat.png" width="1000" height="720"
@@ -190,6 +197,18 @@ footer { padding-block: 30px 44px; border-top: 1px solid var(--loom-3); font-siz
         <p><b>It works alone.</b> The model runs on your card, not on a server. ezllama goes online only for its
           downloads and to look for updates.</p>
       </div>
+    </section>
+
+    <section id="linux">
+      <h2>On Linux</h2>
+      <p class="prose">Paste this into a terminal. It downloads ezllama as one file to <code>~/.local/bin</code> and
+        adds it to your app menu; nothing needs sudo.</p>
+      <pre><code>curl -fsSL https://raw.githubusercontent.com/KaMuZunai/ezllama/main/scripts/install-linux.sh | sh</code></pre>
+      <p class="prose">Or take the file yourself: the
+        <a href="https://github.com/KaMuZunai/ezllama/releases/latest/download/ezllama-linux-x86_64.AppImage">AppImage</a>,
+        a <a href="https://github.com/KaMuZunai/ezllama/releases/latest/download/ezllama-linux-amd64.deb">.deb</a> for Ubuntu and Debian, or an
+        <a href="https://github.com/KaMuZunai/ezllama/releases/latest/download/ezllama-linux-x86_64.rpm">.rpm</a> for Fedora and Nobara.
+        It needs NVIDIA's own driver and a distribution from 2022 or later.</p>
     </section>
 
     <section class="settings">

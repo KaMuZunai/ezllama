@@ -24,10 +24,35 @@ pub struct SystemInfo {
     pub warnings: Vec<String>,
 }
 
-/// A console program run without a console window flashing up (Windows).
+/// What a program started by this app must not inherit when the app runs as an AppImage: the AppImage puts its own
+/// folders (libraries of the system it was built on, programs, data) in front of the system's in LD_LIBRARY_PATH,
+/// PATH and the like, and they are meant for the app alone.  Returns (variable, its value without those folders,
+/// or None to unset it); empty outside an AppImage.
+pub fn outside_appimage() -> Vec<(String, Option<String>)> {
+    let Some(appdir) = std::env::var("APPDIR").ok().filter(|d| !d.is_empty()) else { return Vec::new() };
+    let mut out: Vec<(String, Option<String>)> =
+        ["APPDIR", "APPIMAGE", "ARGV0", "OWD"].iter().map(|k| (k.to_string(), None)).collect();
+    for (key, value) in std::env::vars() {
+        if !value.contains(&appdir) || out.iter().any(|(k, _)| *k == key) {
+            continue;
+        }
+        let kept: Vec<&str> = value.split(':').filter(|part| !part.starts_with(&appdir)).collect();
+        let kept = kept.join(":");
+        out.push((key, (!kept.trim_matches(':').is_empty()).then_some(kept)));
+    }
+    out
+}
+
+/// A console program run without a console window flashing up (Windows), and outside the AppImage's own folders.
 pub fn quiet(program: &str) -> Command {
     #[allow(unused_mut)]
     let mut c = Command::new(program);
+    for (key, value) in outside_appimage() {
+        match value {
+            Some(v) => c.env(key, v),
+            None => c.env_remove(key),
+        };
+    }
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;

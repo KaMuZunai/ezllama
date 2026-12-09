@@ -385,15 +385,17 @@ fn replace_appimage(new: &std::path::Path, running: &std::path::Path) -> Result<
             .arg("sh")
             .arg(std::process::id().to_string())
             .arg(running)
-            // what the running AppImage set up for itself points into its own mount, which goes away with it
-            .env_remove("APPDIR")
-            .env_remove("APPIMAGE")
-            .env_remove("ARGV0")
-            .env_remove("OWD")
             .stdin(std::process::Stdio::null())
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::null())
             .process_group(0);
+        // what the running AppImage set up for itself points into its own mount, which goes away with it
+        for (key, value) in crate::system::outside_appimage() {
+            match value {
+                Some(v) => c.env(key, v),
+                None => c.env_remove(key),
+            };
+        }
         c.spawn().map(|_| ()).context("The new version could not be started")
     }
     #[cfg(not(unix))]

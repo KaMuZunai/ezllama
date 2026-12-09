@@ -5,8 +5,8 @@ Run Qwen4 35B on a gaming PC, from one small app.
 ezllama installs the model, loads it onto your graphics card, and gives you a chat window and a few settings.
 Nothing you type leaves the PC.
 
-**What it needs:** Windows 10 or 11, an NVIDIA RTX card with 16 GB of memory (12 GB works, slower), 32 GB of RAM,
-about 60 GB of free space on an SSD, and a current NVIDIA driver.
+**What it needs:** Windows 10 or 11, or Linux; an NVIDIA RTX card with 16 GB of memory (12 GB works, slower),
+32 GB of RAM, about 60 GB of free space on an SSD, and a current NVIDIA driver.
 
 ## Install
 
@@ -21,6 +21,24 @@ Closing the window keeps ezllama running in the tray, next to the clock. Click t
 right-click it to unload the model or quit.
 
 **Unload the model before you play.** A loaded model uses nearly all of the graphics card's memory.
+
+### On Linux
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/KaMuZunai/ezllama/main/scripts/install-linux.sh | sh
+```
+
+That downloads ezllama as an AppImage (one file) to `~/.local/bin/ezllama` and adds it to the app menu. Nothing is
+installed system-wide and nothing needs sudo; `sh install-linux.sh --remove` takes it away again. The rest is the
+same as on Windows: open ezllama, press **Install**, then **Load model**.
+
+If you would rather do it by hand, the [latest release](https://github.com/KaMuZunai/ezllama/releases/latest) has
+the same three forms: `ezllama-linux-x86_64.AppImage` (make it executable and run it),
+`ezllama-linux-amd64.deb` (Ubuntu, Debian, Mint) and `ezllama-linux-x86_64.rpm` (Fedora, Nobara, openSUSE). The
+AppImage updates itself from the app; a `.deb` or `.rpm` is updated by installing the newer one.
+
+It needs a distribution from 2022 or later (glibc 2.35: Ubuntu 22.04, Debian 12, Fedora 36), NVIDIA's own driver
+(`nvidia-smi` must work), and for the AppImage the FUSE 2 library, which the install script checks for.
 
 ## Settings
 
@@ -38,7 +56,8 @@ the header says so, and **Update now** installs it: the model is unloaded, the n
 checked, and ezllama opens again by itself. Nothing is installed without that button. **Check for updates** under
 More options looks right away.
 
-Two things are updated this way: the app, and the engine it downloaded at the install. The model's files stay as
+Two things are updated this way: the app (on Windows, and the AppImage on Linux), and the engine it downloaded
+at the install. The model's files stay as
 they are. To look for updates, the app asks GitHub for two small files; it sends nothing about you or the PC.
 
 ## Using it from other apps
@@ -85,19 +104,21 @@ answers) and image encoder. The model's n-gram table stays on the SSD and is rea
 
 ## Building
 
-The Windows engine package and the installer are built by GitHub Actions (`.github/workflows`): `engine.yml`
-compiles the engine with MSVC and CUDA 12.9 for RTX 30, 40 and 50 cards and attaches the package to the `engine-v1`
-release; `app.yml` builds the installer, and a tag `v*` publishes it together with `latest.json`
-(`scripts/make_manifest.py`), the file installed apps read to learn of the version. `app/WHATSNEW.txt` is the
-sentence they show about it.
+GitHub Actions builds everything that is published (`.github/workflows`):
 
-GitHub's Windows machines have no graphics card, so the tests there stop short of loading the model. `app.yml`
-installs the installer, starts the app, lets it install the engine package, has it update itself from a local
-server, and uninstalls it. `smoke.yml` prepares
-the model's real files with the Windows package and runs the server with a stand-in engine. Loading the model and
-chatting are tested on Linux, on an RTX 5080 with 16 GB (`docs/TUNING.md`).
+- `engine.yml` compiles the engine for RTX 30, 40 and 50 cards with CUDA 12.9, on Windows (MSVC) and on Ubuntu
+  22.04, and attaches both packages to the `engine-v1` release. A package reaches PCs that already have one when
+  `engine/PACKAGE_BUILD` is raised.
+- `app.yml` builds the Windows installer and the Linux AppImage, `.deb` and `.rpm`. A tag `v*` publishes them
+  together with `latest.json` (`scripts/make_manifest.py`), the file installed apps read to learn of the version;
+  `app/WHATSNEW.txt` is the sentence they show about it.
 
-On Linux:
+GitHub's machines have no graphics card, so the tests there stop short of loading the model. `app.yml` installs
+and starts the app on Windows and on Linux, lets it install the engine package, and has it update itself from a
+local server. `smoke.yml` prepares the model's real files with the Windows package and runs the server with a
+stand-in engine. Loading the model and chatting are tested on Linux, on an RTX 5080 with 16 GB (`docs/TUNING.md`).
+
+To build on your own Linux PC:
 
 ```sh
 # the engine package (needs the CUDA toolkit; see the script's header)
