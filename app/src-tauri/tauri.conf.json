@@ -48,6 +48,10 @@
       "webviewInstallMode": {
         "type": "downloadBootstrapper"
       }
-    }
+    },
+    "license": "MIT",
+    "homepage": "https://github.com/KaMuZunai/ezllama",
+    "category": "Utility",
+    "longDescription": "ezllama installs the Qwen4 35B model on your own NVIDIA graphics card and gives you a chat window and a few settings. Nothing you type leaves the PC."
   }
 }

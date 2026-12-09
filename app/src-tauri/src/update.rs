@@ -28,7 +28,8 @@ pub struct UpdateState {
     pub status: String,
     /// a newer app version, if there is one
     pub app_version: Option<String>,
-    /// whether this app can install it itself (Windows); elsewhere the download page is offered
+    /// whether this app can install it itself (Windows; Linux when it runs as an AppImage it may replace); elsewhere
+    /// the download page is offered
     pub app_installable: bool,
     /// a newer engine package is there
     pub engine: bool,
@@ -49,7 +50,7 @@ impl UpdateState {
         UpdateState {
             current: env!("CARGO_PKG_VERSION").into(),
             status: "idle".into(),
-            app_installable: cfg!(windows),
+            app_installable: cfg!(windows) || appimage().is_some(),
             page: RELEASES.into(),
             ..Default::default()
         }
@@ -76,6 +77,35 @@ struct Manifest {
     #[serde(default)]
     page: String,
     windows: Option<Installer>,
+    /// the AppImage
+    linux: Option<Installer>,
+}
+
+/// On Linux: the AppImage this app runs from, if it is one and its folder can be written to (an AppImage replaces
+/// itself; a package from the distribution's installer is the installer's to update).
+fn appimage() -> Option<std::path::PathBuf> {
+    if !cfg!(target_os = "linux") {
+        return None;
+    }
+    let path = std::path::PathBuf::from(std::env::var_os("APPIMAGE")?);
+    let dir = path.parent()?;
+    let probe = dir.join(format!(".ezllama-write-test-{}", std::process::id()));
+    std::fs::write(&probe, b"").ok()?;
+    std::fs::remove_file(&probe).ok();
+    path.is_file().then_some(path)
+}
+
+impl Manifest {
+    /// What this app can install itself, on this system.
+    fn installer(&self) -> Option<Installer> {
+        if cfg!(windows) {
+            self.windows.clone()
+        } else if appimage().is_some() {
+            self.linux.clone()
+        } else {
+            None
+        }
+    }
 }
 
 #[derive(Deserialize, Debug)]
@@ -161,9 +191,9 @@ pub async fn check(ctx: Shared, asked: bool) {
                 u.download_mb = engine.as_ref().map(|e| e.size / 1_000_000).unwrap_or(0);
                 match manifest {
                     Some(m) => {
-                        if cfg!(windows) {
-                            u.download_mb += m.windows.as_ref().map(|w| w.size / 1_000_000).unwrap_or(0);
-                        }
+                        let installer = m.installer();
+                        u.app_installable = installer.is_some();
+                        u.download_mb += installer.map(|w| w.size / 1_000_000).unwrap_or(0);
                         if !m.page.is_empty() {
                             u.page = m.page.clone();
                         }
@@ -276,16 +306,22 @@ async fn run(ctx: &Shared) -> Result<bool> {
         set(ctx, |u| u.engine = false);
     }
 
-    let installer = manifest.as_ref().and_then(|m| m.windows.clone()).filter(|_| cfg!(windows));
+    let installer = manifest.as_ref().and_then(|m| m.installer());
     let Some((m, w)) = manifest.zip(installer) else {
-        // no installer to run (no newer app, or not on Windows): the model comes back if it was loaded
+        // nothing this app installs itself (no newer app, or a package the system's installer owns): the model
+        // comes back if it was loaded
         if engine.is_some() && was_loaded {
             tauri::async_runtime::spawn(model::load(ctx.clone()));
         }
         return Ok(false);
     };
 
-    let file = paths::data_dir().join("downloads").join(format!("ezllama_{}_x64-setup.exe", m.version));
+    // Windows: the installer, into the downloads folder.  Linux: the new AppImage, next to the one that runs, so
+    // that it can take its place in one step.
+    let file = match appimage() {
+        Some(running) => running.with_file_name(format!(".ezllama-{}.AppImage", m.version)),
+        None => paths::data_dir().join("downloads").join(format!("ezllama_{}_x64-setup.exe", m.version)),
+    };
     std::fs::remove_file(&file).ok(); // a leftover of an earlier try is not trusted
     std::fs::remove_file(download::part_path(&file)).ok();
     let c = ctx.clone();
@@ -308,8 +344,11 @@ async fn run(ctx: &Shared) -> Result<bool> {
         u.progress = None;
     });
     model::unload(ctx.clone()).await;
-    start_installer(&file)?;
-    // the installer waits for this app to be gone before it replaces it
+    match appimage() {
+        Some(running) => replace_appimage(&file, &running)?,
+        None => start_installer(&file)?,
+    }
+    // the installer (Windows) or the new AppImage's start (Linux) waits for this app to be gone
     let app = ctx.app.clone();
     tauri::async_runtime::spawn(async move {
         tokio::time::sleep(Duration::from_millis(800)).await;
@@ -329,6 +368,39 @@ fn start_installer(file: &std::path::Path) -> Result<()> {
         c.creation_flags(0x0000_0008 | 0x0000_0200); // DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP: it outlives this app
     }
     c.spawn().map(|_| ()).context("The installer could not be started")
+}
+
+/// Linux: the new AppImage takes the place of the one that runs (which keeps running from what it has open), and
+/// a small shell starts it once this app is gone: started earlier, it would find this one and hand over to it.
+fn replace_appimage(new: &std::path::Path, running: &std::path::Path) -> Result<()> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        use std::os::unix::process::CommandExt;
+        std::fs::set_permissions(new, std::fs::Permissions::from_mode(0o755))?;
+        std::fs::rename(new, running).context("The new version could not be put in place")?;
+        let mut c = std::process::Command::new("sh");
+        c.arg("-c")
+            .arg(r#"while kill -0 "$1" 2>/dev/null; do sleep 0.2; done; exec "$2""#)
+            .arg("sh")
+            .arg(std::process::id().to_string())
+            .arg(running)
+            // what the running AppImage set up for itself points into its own mount, which goes away with it
+            .env_remove("APPDIR")
+            .env_remove("APPIMAGE")
+            .env_remove("ARGV0")
+            .env_remove("OWD")
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .process_group(0);
+        c.spawn().map(|_| ()).context("The new version could not be started")
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = (new, running);
+        bail!("not an AppImage")
+    }
 }
 
 static STARTED: AtomicBool = AtomicBool::new(false);

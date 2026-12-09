@@ -1,4 +1,5 @@
-# Builds the Windows installer of the ezllama app.  A tag "v*" also publishes it as a release.
+# Builds the ezllama app: the Windows installer, and for Linux an AppImage, a .deb and an .rpm.  Each is installed
+# and started on the build machine.  A tag "v*" also publishes them as a release.
 name: app
 
 on:
@@ -176,19 +177,163 @@ jobs:
           if-no-files-found: ignore
           retention-days: 30
 
+  # Ubuntu 22.04: what is built there runs on every distribution with glibc 2.35 or newer.
+  linux:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: app/src-tauri
+
+      - name: What the build and the test need
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev \
+            libssl-dev patchelf rpm libfuse2 xvfb imagemagick dbus-x11
+
+      - name: Build the AppImage and the packages
+        working-directory: app
+        run: |
+          npm ci
+          npm run tauri build -- --bundles appimage,deb,rpm
+          ls -la src-tauri/target/release/bundle/appimage src-tauri/target/release/bundle/deb src-tauri/target/release/bundle/rpm
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ezllama-linux
+          path: |
+            app/src-tauri/target/release/bundle/appimage/*.AppImage
+            app/src-tauri/target/release/bundle/deb/*.deb
+            app/src-tauri/target/release/bundle/rpm/*.rpm
+          retention-days: 30
+
+      # The AppImage as a person gets it: one file.  It starts and draws its window (this machine has no NVIDIA
+      # card, and the first screen says so), installs the engine package, and updates itself from a local server
+      # that offers "version 99.0.0" (the same file): the file is replaced and the app comes back.
+      - name: Start it, let it install the engine, update it
+        run: |
+          built=$(ls "$PWD"/app/src-tauri/target/release/bundle/appimage/*.AppImage)
+          mkdir -p "$RUNNER_TEMP/app" "$RUNNER_TEMP/serve"
+          app="$RUNNER_TEMP/app/ezllama.AppImage"
+          cp "$built" "$app" && chmod +x "$app"
+          export EZLLAMA_DATA_DIR="$RUNNER_TEMP/data" DISPLAY=:99 WEBKIT_DISABLE_COMPOSITING_MODE=1
+          Xvfb :99 -screen 0 1100x800x24 -nolisten tcp > /dev/null 2>&1 &
+          sleep 2
+          eval "$(dbus-launch --sh-syntax)"
+          shot() { import -window root "$GITHUB_WORKSPACE/$1.png" || true; }
+          stop() { pkill -x ezllama || true; for i in $(seq 1 20); do pgrep -x ezllama > /dev/null || break; sleep 0.5; done; }
+
+          "$app" --diagnose "$GITHUB_WORKSPACE/diagnose-linux.json"
+          cat "$GITHUB_WORKSPACE/diagnose-linux.json"
+          python3 -c "import json,sys; d=json.load(open(sys.argv[1]))['system']; assert d['diskFreeGb'] > 1 and d['ramMb'] > 1000, d" "$GITHUB_WORKSPACE/diagnose-linux.json"
+
+          "$app" > "$RUNNER_TEMP/app.log" 2>&1 &
+          sleep 20
+          "$app" > /dev/null 2>&1 &
+          sleep 5
+          shot window-linux
+          n=$(pgrep -x ezllama | wc -l); echo "ezllama processes after two starts: $n"
+          tail -5 "$RUNNER_TEMP/app.log"
+          test "$n" -eq 1
+          test -f "$EZLLAMA_DATA_DIR/settings.json"
+          stop
+
+          "$app" --install > "$RUNNER_TEMP/install.log" 2>&1 &
+          for i in $(seq 1 120); do [ -f "$EZLLAMA_DATA_DIR/engine/VERSION" ] && break; sleep 5; done
+          sleep 5; shot install-linux; stop
+          ls "$EZLLAMA_DATA_DIR" "$EZLLAMA_DATA_DIR/engine"
+          test -f "$EZLLAMA_DATA_DIR/engine/VERSION"
+          e="$EZLLAMA_DATA_DIR/engine"
+          "$e/python/bin/python3" -c "import sys; sys.path[:0] = ['$e', '$e/tools']; import numpy, jinja2, regex, PIL, psutil, strata_tokenizer; print('the engine package runs:', sys.version.split()[0])"
+          LD_LIBRARY_PATH="$e/lib" "$e/bin/strata" --help | grep -e "--max-context"
+
+          cp "$app" "$RUNNER_TEMP/serve/ezllama.AppImage"
+          python3 scripts/make_manifest.py --version 99.0.0 --appimage "$RUNNER_TEMP/serve/ezllama.AppImage" \
+            --appimage-url http://127.0.0.1:8123/ezllama.AppImage --notes-file app/WHATSNEW.txt --out "$RUNNER_TEMP/serve/latest.json"
+          python3 -m http.server 8123 --bind 127.0.0.1 --directory "$RUNNER_TEMP/serve" > /dev/null 2>&1 &
+          python3 - "$e/BUILD.json" <<'EOF'
+          import json, sys
+          b = json.load(open(sys.argv[1])); b["build"] = 0; json.dump(b, open(sys.argv[1], "w"))
+          EOF
+          mkdir -p "$EZLLAMA_DATA_DIR/model" && echo '{}' > "$EZLLAMA_DATA_DIR/model/prepared.json"
+          before=$(stat -c %i "$app")
+          EZLLAMA_UPDATE_URL=http://127.0.0.1:8123/latest.json "$app" --update > "$RUNNER_TEMP/update-run.log" 2>&1 &
+          sleep 3; first=$(pgrep -x ezllama | head -1); echo "started as process $first"
+          back=""
+          for i in $(seq 1 120); do
+            sleep 5
+            now=$(pgrep -x ezllama | grep -v -x "$first" | head -1 || true)
+            if [ -n "$now" ] && [ "$(stat -c %i "$app")" != "$before" ]; then back=$now; break; fi
+          done
+          sleep 20; shot updated-linux
+          cat "$EZLLAMA_DATA_DIR/update.log" || true
+          tail -5 "$RUNNER_TEMP/update-run.log" || true
+          test -n "$back"
+          echo "the AppImage was replaced and the app is back (process $back, was $first)"
+          want=$(curl -sfL "https://github.com/$GITHUB_REPOSITORY/releases/download/engine-v1/ezllama-engine-linux-x64.json" | python3 -c "import json,sys; print(json.load(sys.stdin)['build'])")
+          got=$(python3 -c "import json,sys; print(json.load(open(sys.argv[1])).get('build'))" "$e/BUILD.json")
+          echo "engine build $got, published $want"
+          test "$got" = "$want"
+          stop
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ezllama-linux-window
+          path: |
+            window-linux.png
+            install-linux.png
+            updated-linux.png
+            diagnose-linux.json
+          if-no-files-found: ignore
+          retention-days: 30
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [windows, linux]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: ezllama-windows-installer
+          path: dist/windows
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: ezllama-linux
+          path: dist/linux
+
       - name: Publish the release
-        if: startsWith(github.ref, 'refs/tags/v')
-        shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           tag="${GITHUB_REF_NAME}"
-          exe=$(ls app/src-tauri/target/release/bundle/nsis/*.exe | head -1)
+          exe=$(find dist/windows -name '*.exe' | head -1)
+          appimage=$(find dist/linux -name '*.AppImage' | head -1)
+          deb=$(find dist/linux -name '*.deb' | head -1)
+          rpm=$(find dist/linux -name '*.rpm' | head -1)
+          ls -la "$exe" "$appimage" "$deb" "$rpm"
           { cat app/WHATSNEW.txt; echo; sed "s/VERSION/${tag#v}/g" .github/release-notes.md; } > notes.md
           gh release view "$tag" >/dev/null 2>&1 || gh release create "$tag" --latest --title "ezllama ${tag#v}" --notes-file notes.md
-          # the same installer under a name that does not change: releases/latest/download/ezllama-setup.exe
+          # the same files under names that do not change: releases/latest/download/ezllama-setup.exe and so on
           cp "$exe" ezllama-setup.exe
-          gh release upload "$tag" "$exe" ezllama-setup.exe --clobber
-          # last, what installed apps read to learn of this version (they find the installer already there)
-          python scripts/make_manifest.py --installer "$exe" --version "${tag#v}" --notes-file app/WHATSNEW.txt --out latest.json
+          cp "$appimage" ezllama-linux-x86_64.AppImage
+          cp "$deb" ezllama-linux-amd64.deb
+          cp "$rpm" ezllama-linux-x86_64.rpm
+          gh release upload "$tag" "$exe" "$appimage" "$deb" "$rpm" ezllama-setup.exe ezllama-linux-x86_64.AppImage \
+            ezllama-linux-amd64.deb ezllama-linux-x86_64.rpm --clobber
+          # last, what installed apps read to learn of this version (they find the files already there)
+          python3 scripts/make_manifest.py --version "${tag#v}" --installer "$exe" --appimage "$appimage" \
+            --notes-file app/WHATSNEW.txt --out latest.json
           gh release upload "$tag" latest.json --clobber
