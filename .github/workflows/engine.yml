@@ -65,7 +65,7 @@ jobs:
       - name: llama.cpp at the pinned commit (ggml for the engine, mtmd for the image encoder, gguf-py for the tools)
         shell: bash
         run: |
-          curl -sSL -o llama.zip "https://github.com/ggml-org/llama.cpp/archive/${LLAMA_COMMIT}.zip"
+          curl -sSfL --retry 5 --retry-all-errors -o llama.zip "https://github.com/ggml-org/llama.cpp/archive/${LLAMA_COMMIT}.zip"
           unzip -q llama.zip
           mv "llama.cpp-${LLAMA_COMMIT}" llama.cpp
 
@@ -159,7 +159,7 @@ jobs:
 
       - name: llama.cpp at the pinned commit
         run: |
-          curl -sSL -o llama.zip "https://github.com/ggml-org/llama.cpp/archive/${LLAMA_COMMIT}.zip"
+          curl -sSfL --retry 5 --retry-all-errors -o llama.zip "https://github.com/ggml-org/llama.cpp/archive/${LLAMA_COMMIT}.zip"
           unzip -q llama.zip
           mv "llama.cpp-${LLAMA_COMMIT}" llama.cpp
 
