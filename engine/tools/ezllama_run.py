@@ -167,7 +167,10 @@ def build_config(a, prepared: dict, gpu, p: dict) -> dict:
         "lib_dirs": lib_dirs,
         "host": "127.0.0.1",
         "port": a.port,
-        "env": {"STRATA_ADAPT_NOWAIT": "1", "STRATA_GR_V3": "1", "STRATA_RESIDENT_HEADROOM_GIB": str(int(HEADROOM))},
+        # STRATA_PF_CPU_ROWS=0: the CPU's "row mode" while a prompt is read damages prompts from about 30,000 tokens
+        # on (the model calls the text garbled; docs/TUNING.md).  Off costs no measurable reading speed here.
+        "env": {"STRATA_ADAPT_NOWAIT": "1", "STRATA_GR_V3": "1", "STRATA_RESIDENT_HEADROOM_GIB": str(int(HEADROOM)),
+                "STRATA_PF_CPU_ROWS": "0"},
         "sampling": {"temperature": a.temperature, "top_p": a.top_p, "top_k": a.top_k},
         "anthropic_thinking": "explicit",
     }

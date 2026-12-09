@@ -77,6 +77,24 @@ The preparation now flushes its files before it reports that it is done. With th
 a fresh preparation (two runs) kept all its experts in RAM and wrote 120, 153 and 162 tokens/s on its first three
 answers. The slow case was not reproduced once more without the flush, so the cause stays the likely one.
 
+## Long prompts: the CPU's row mode is off
+
+While a prompt is read, the CPU computes the experts the card does not hold. The engine's default way of doing
+that ("row mode", `STRATA_PF_CPU_ROWS`) damages prompts from about 30,000 tokens on. The fault was first seen on
+the engine's home server, where the model called a long text corrupted and missed a fact in it. On this PC the
+test was a ledger of distinct records with three passwords planted in it; the model had to return the passwords,
+copy three records word for word and say whether any of the ledger looked garbled.
+
+| | passwords and copies right | ledgers called garbled |
+| --- | --- | --- |
+| row mode on (the engine's default), 11 ledgers of 34K-140K tokens | 11 of 11 | 9 of 11 |
+| row mode off, 22 ledgers (the same 11, twice) | 22 of 22 | 0 of 22 |
+
+So on this PC the answers asked for stayed right, and the model still saw damage in nearly every long prompt.
+The launcher sets `STRATA_PF_CPU_ROWS=0` (the app sets it too, for engine packages installed before that). Reading
+took the same time either way: 8-12 s for 34K-51K tokens, 30 s for 140K. The fault itself, in
+`src/prefill/cpu_assist.cpp`, is not found or fixed; row mode is only switched off.
+
 ## Changes to the engine for this model file
 
 - **Q4_K down projections.** Unsloth's UD-IQ4_XS stores every expert's down projection as Q4_K. The engine had GPU

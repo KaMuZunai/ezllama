@@ -1,6 +1,6 @@
 [package]
 name = "ezllama"
-version = "0.1.0"
+version = "0.1.1"
 description = "Run an AI model on your own PC"
 authors = ["ezllama"]
 edition = "2024"

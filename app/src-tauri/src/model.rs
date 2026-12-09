@@ -159,6 +159,9 @@ pub async fn load(ctx: Shared) {
     if settings.require_key {
         cmd.args(["--api-key", &settings.api_key]);
     }
+    // An engine package installed before its launcher set this keeps reading long prompts wrongly without it
+    // (the engine inherits it; docs/TUNING.md, "Long prompts").
+    cmd.env("STRATA_PF_CPU_ROWS", "0");
     // the server ends itself if this app goes away without unloading the model
     cmd.args(["--parent-pid", &std::process::id().to_string()]);
     cmd.stdout(Stdio::piped()).stderr(Stdio::piped()).kill_on_drop(false);
