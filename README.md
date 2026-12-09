@@ -1,6 +1,6 @@
 # ezllama
 
-Run Qwen4 35B on a gaming PC, from one small app.
+Run Qwen4 35B on a gaming PC, from one small app. The download page is [www.ezllama.eu](https://www.ezllama.eu).
 
 ezllama installs the model, loads it onto your graphics card, and gives you a chat window and a few settings.
 Nothing you type leaves the PC.
