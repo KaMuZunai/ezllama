@@ -1,0 +1,230 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ezllama: an AI that runs on your gaming PC</title>
+<meta name="description" content="ezllama installs the Qwen4 35B model on your own NVIDIA graphics card and gives you a chat window. Nothing you type leaves the PC.">
+<link rel="icon" href="favicon.png">
+<link rel="preload" href="fonts/bricolage-grotesque-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="fonts/figtree-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
+<style>
+/* The app's own look: wool, dye and a dark loom, with the woven band it uses for every progress bar. */
+@font-face {
+  font-family: "Bricolage Grotesque";
+  src: url("fonts/bricolage-grotesque-latin-wght-normal.woff2") format("woff2");
+  font-weight: 200 800;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Figtree";
+  src: url("fonts/figtree-latin-wght-normal.woff2") format("woff2");
+  font-weight: 300 900;
+  font-display: swap;
+}
+:root {
+  --loom: #1e1721;
+  --loom-2: #281f2c;
+  --loom-3: #33283a;
+  --thread: #4a3c52;
+  --wool: #f4ecdf;
+  --wool-2: #bcaec0;
+  --marigold: #f0b23c;
+  --cochineal: #d9477f;
+  --teal: #37b3a5;
+  --display: "Bricolage Grotesque", "Trebuchet MS", "Segoe UI", sans-serif;
+  --body: "Figtree", "Segoe UI", system-ui, sans-serif;
+  --band: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='32' height='16' viewBox='0 0 16 8' shape-rendering='crispEdges'%3E%3Crect width='16' height='8' fill='%233a2d42'/%3E%3Cpath fill='%23f0b23c' d='M7 0h2v1h1v1h1v1h1v2h-1v1h-1v1h-1v1h-2v-1h-1v-1h-1v-1h-1v-2h1v-1h1v-1h1z'/%3E%3Cpath fill='%23d9477f' d='M7 2h2v1h1v2h-1v1h-2v-1h-1v-2h1z'/%3E%3Cpath fill='%23f4ecdf' d='M7.5 3.5h1v1h-1z'/%3E%3Cpath fill='%2337b3a5' d='M0 2h1v1h1v2h-1v1h-1zM16 2h-1v1h-1v2h1v1h1z'/%3E%3C/svg%3E");
+  --gutter: clamp(20px, 5vw, 56px);
+  color-scheme: dark;
+}
+* { box-sizing: border-box; }
+html { -webkit-text-size-adjust: 100%; }
+body {
+  margin: 0;
+  background: var(--loom);
+  color: var(--wool);
+  font: 17px/1.55 var(--body);
+}
+img { max-width: 100%; height: auto; display: block; }
+a { color: var(--marigold); text-underline-offset: 3px; text-decoration-color: rgb(240 178 60 / 0.45); }
+a:hover { text-decoration-color: currentColor; }
+:focus-visible { outline: 3px solid var(--teal); outline-offset: 3px; border-radius: 4px; }
+
+.band { height: 16px; background: var(--band) 0 0 / 32px 16px; }
+.wrap { max-width: 1180px; margin: 0 auto; padding: 0 var(--gutter); }
+
+header.top { display: flex; align-items: center; justify-content: space-between; padding-block: 22px; }
+.brand { display: flex; align-items: center; gap: 12px; font: 700 24px/1 var(--display); letter-spacing: -0.01em; color: var(--wool); text-decoration: none; }
+.brand svg { width: 21px; height: 33px; }
+header.top a.src { font-size: 15px; color: var(--wool-2); text-decoration-color: rgb(188 174 192 / 0.4); }
+
+/* ---- the opening: what it is, the button, and a real answer from it ---- */
+.open {
+  display: grid;
+  grid-template-columns: minmax(0, 5fr) minmax(0, 6fr);
+  gap: clamp(28px, 5vw, 72px);
+  align-items: center;
+  padding-block: clamp(28px, 6vw, 76px) clamp(48px, 8vw, 104px);
+}
+h1 {
+  margin: 0 0 22px;
+  font: 700 clamp(40px, 5.6vw, 70px)/1.02 var(--display);
+  letter-spacing: -0.025em;
+  text-wrap: balance;
+}
+.lead { margin: 0 0 30px; max-width: 34em; font-size: clamp(17px, 1.5vw, 20px); color: var(--wool-2); }
+.get {
+  display: inline-block;
+  padding: 17px 30px;
+  border-radius: 12px;
+  background: var(--marigold);
+  color: #2a1c05;
+  font: 700 19px/1 var(--display);
+  text-decoration: none;
+  transition: background 0.15s, transform 0.08s;
+}
+.get:hover { background: #f7c256; }
+.get:active { transform: translateY(1px); }
+.under { margin: 14px 0 0; font-size: 15px; color: var(--wool-2); max-width: 30em; }
+
+figure { margin: 0; }
+.shot { border: 1px solid var(--thread); border-radius: 12px; overflow: hidden; box-shadow: 0 28px 70px -24px rgb(9 5 11 / 0.9); }
+figcaption { margin-top: 12px; font-size: 14px; color: var(--wool-2); }
+
+/* ---- the three steps (they are a sequence, so they are numbered) ---- */
+section { padding-block: clamp(40px, 6vw, 72px); border-top: 1px solid var(--loom-3); }
+h2 { margin: 0 0 28px; font: 700 clamp(26px, 3vw, 34px)/1.1 var(--display); letter-spacing: -0.015em; }
+.steps { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: clamp(20px, 3vw, 40px); counter-reset: step; }
+.steps li { counter-increment: step; }
+.steps li::before { content: counter(step); display: block; font: 700 44px/1 var(--display); color: var(--marigold); margin-bottom: 10px; }
+.steps b { display: block; font: 650 19px/1.25 var(--display); margin-bottom: 6px; }
+.steps span { color: var(--wool-2); }
+
+.two { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 6fr); gap: clamp(28px, 5vw, 72px); }
+dl { margin: 0; }
+dl div { display: grid; grid-template-columns: 9.5em 1fr; gap: 12px; padding: 13px 0; border-bottom: 1px solid var(--loom-3); }
+dl div:first-child { padding-top: 0; }
+dt { color: var(--wool-2); }
+dd { margin: 0; }
+.know p { margin: 0 0 18px; max-width: 36em; color: var(--wool-2); }
+.know b { color: var(--wool); font-weight: 650; }
+
+.settings { display: grid; grid-template-columns: minmax(0, 6fr) minmax(0, 5fr); gap: clamp(28px, 5vw, 72px); align-items: center; }
+.settings p { margin: 0 0 14px; max-width: 32em; color: var(--wool-2); }
+
+footer { padding-block: 30px 44px; border-top: 1px solid var(--loom-3); font-size: 15px; color: var(--wool-2); }
+
+@media (max-width: 860px) {
+  .open, .two, .settings { grid-template-columns: 1fr; }
+  .steps { grid-template-columns: 1fr; }
+  .settings figure { order: 2; }
+}
+@media (max-width: 420px) {
+  dl div { grid-template-columns: 1fr; gap: 2px; }
+  .get { display: block; text-align: center; }
+}
+@media (prefers-reduced-motion: reduce) { .get { transition: none; } }
+</style>
+</head>
+<body>
+<div class="band" aria-hidden="true"></div>
+
+<div class="wrap">
+  <header class="top">
+    <a class="brand" href="/" aria-label="ezllama">
+      <svg viewBox="0 0 7 11" shape-rendering="crispEdges" aria-hidden="true">
+        <path fill="#f4ecdf" d="M1 0h1v1h-1zM3 0h1v1h-1zM1 1h1v1h-1zM3 1h1v1h-1zM0 2h5v1h-5zM0 3h7v1h-7zM0 4h3v1h-3zM4 4h3v1h-3zM0 5h6v1h-6zM0 6h4v1h-4zM0 7h4v1h-4z"/>
+        <path fill="#d9477f" d="M0 8h4v1h-4z"/><path fill="#f0b23c" d="M0 9h4v1h-4z"/><path fill="#37b3a5" d="M0 10h4v1h-4z"/>
+      </svg>
+      ezllama
+    </a>
+    <a class="src" href="https://github.com/KaMuZunai/ezllama">Source on GitHub</a>
+  </header>
+
+  <main>
+    <div class="open">
+      <div>
+        <h1>An AI that runs on your gaming PC</h1>
+        <p class="lead">ezllama puts the Qwen4 35B model on your own graphics card and gives you a chat window. It
+          answers questions, writes code and reads pictures. Nothing you type leaves the PC.</p>
+        <a class="get" href="https://github.com/KaMuZunai/ezllama/releases/latest/download/ezllama-setup.exe">Download for Windows</a>
+        <p class="under"><span id="version">A 3&nbsp;MB installer.</span> The app then downloads the model itself, about 35&nbsp;GB.</p>
+      </div>
+      <figure>
+        <img class="shot" src="img/chat.png" width="1000" height="720"
+             alt="The ezllama chat window. Asked to explain how a graphics card works to someone new to PCs, the model answers with headings and short paragraphs.">
+        <figcaption>A real answer, written on an RTX card with 16&nbsp;GB.</figcaption>
+      </figure>
+    </div>
+
+    <section>
+      <h2>From download to first answer</h2>
+      <ol class="steps">
+        <li><b>Run the installer</b><span>Windows says it doesn't know the app, because the installer isn't signed.
+          Choose More info, then Run anyway.</span></li>
+        <li><b>Press Install</b><span>ezllama downloads the model, checks it and gets it ready. You can pause; it
+          carries on where it stopped.</span></li>
+        <li><b>Press Load model</b><span>About half a minute later the Chat tab is ready for your first
+          question.</span></li>
+      </ol>
+    </section>
+
+    <section class="two">
+      <div>
+        <h2>What your PC needs</h2>
+        <dl>
+          <div><dt>Graphics card</dt><dd>NVIDIA RTX with 16&nbsp;GB of memory, from the 30, 40 or 50 series</dd></div>
+          <div><dt>RAM</dt><dd>32&nbsp;GB</dd></div>
+          <div><dt>Free space</dt><dd>60&nbsp;GB on an SSD</dd></div>
+          <div><dt>Windows</dt><dd>10 or 11, with a current NVIDIA driver</dd></div>
+        </dl>
+      </div>
+      <div class="know">
+        <h2>Good to know</h2>
+        <p><b>Unload the model before you play.</b> A loaded model uses nearly all of the graphics card's memory.
+          One button gives it back to your games, and one loads the model again.</p>
+        <p><b>It stays out of the way.</b> Closing the window keeps ezllama in the tray, next to the clock.</p>
+        <p><b>It keeps itself current.</b> When a newer version is there, ezllama says so and installs it when you
+          press Update now.</p>
+        <p><b>It works alone.</b> The model runs on your card, not on a server. ezllama goes online only for its
+          downloads and to look for updates.</p>
+      </div>
+    </section>
+
+    <section class="settings">
+      <figure>
+        <img class="shot" src="img/model.png" width="1000" height="720" loading="lazy"
+             alt="The ezllama Model tab: an Unload model button, meters for graphics memory and RAM, and sliders for Memory, Creativity and Thinking.">
+      </figure>
+      <div>
+        <h2>Three settings, already set</h2>
+        <p>Memory is how much of a conversation the model keeps in mind, Creativity is how varied its answers are,
+          and Thinking is how long it reasons before it answers. Each starts at the recommended value.</p>
+        <p>Other apps on the PC can use the model too: ezllama shows an address and an API key to copy into
+          them.</p>
+      </div>
+    </section>
+  </main>
+
+  <footer>
+    ezllama is free and open source (MIT). The model is Qwen4-35B-A3B, in Unsloth's UD-IQ4_XS build.
+    <a href="https://github.com/KaMuZunai/ezllama#readme">Read the manual</a> or
+    <a href="https://github.com/KaMuZunai/ezllama/releases">see all versions</a>.
+  </footer>
+</div>
+
+<script>
+// The current version's number, from GitHub. Without it the sentence above stays as it is and the button works.
+fetch("https://api.github.com/repos/KaMuZunai/ezllama/releases/latest")
+  .then(function (r) { return r.ok ? r.json() : null; })
+  .then(function (rel) {
+    if (!rel || !/^v\d/.test(rel.tag_name)) return;
+    var exe = (rel.assets || []).find(function (a) { return a.name === "ezllama-setup.exe"; });
+    var mb = exe ? Math.max(1, Math.round(exe.size / 1e6)) : 3;
+    document.getElementById("version").textContent = "Version " + rel.tag_name.slice(1) + ", a " + mb + "\u00a0MB installer.";
+  })
+  .catch(function () {});
+</script>
+</body>
+</html>
