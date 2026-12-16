@@ -1,0 +1,26 @@
+{
+ "project": "Strata",
+ "repo": "Niko1221/Strata",
+ "release": "v0.2.32",
+ "terminal": "0.1.82",
+ "engine": "0.1.81",
+ "feed": "https://github.com/KaMuZunai/ezllama/releases/download/engine-v2",
+ "terminal_archives": {
+  "linux": {
+   "name": "strata-control-0.1.82-linux-x86_64.tar.gz",
+   "sha256": "3a10b3950841a2cee7ac68306800225d0998bb2e80418929f0db58f047f2b3fa"
+  },
+  "windows": {
+   "name": "strata-control-0.1.82-windows-x86_64.zip",
+   "sha256": "31a75738cb7ec5e8c2d9c4a82d8bbfa553a66edc0e58296b18787b66cbb78fde"
+  }
+ },
+ "mirror": [
+  "strata-feed.json",
+  "strata-feed.json.sig",
+  "strata-q4-lite-0.1.81-linux-x86_64-cuda-cuda12.tar.gz",
+  "strata-q4-lite-0.1.81-linux-x86_64-cuda-cuda13.tar.gz",
+  "strata-q4-lite-0.1.81-windows-x86_64-cuda-cuda12.tar.gz",
+  "strata-q4-lite-0.1.81-windows-x86_64-cuda-cuda13.tar.gz"
+ ]
+}

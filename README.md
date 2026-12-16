@@ -6,7 +6,7 @@ ezllama installs the model, loads it onto your graphics card, and gives you a ch
 Nothing you type leaves the PC.
 
 **What it needs:** Windows 10 or 11, or Linux; an NVIDIA RTX card with 16 GB of memory (12 GB works, slower),
-32 GB of RAM, about 60 GB of free space on an SSD, and a current NVIDIA driver.
+32 GB of RAM, about 60 GB of free space on an SSD, and a current NVIDIA driver (version 576 or newer).
 
 ## Install
 
@@ -14,7 +14,7 @@ Nothing you type leaves the PC.
    [latest release](https://github.com/KaMuZunai/ezllama/releases/latest) and run it. Windows may say it does not
    know the app, because the installer is not signed: choose **More info**, then **Run anyway**.
 2. Open ezllama and press **Install**. It downloads the engine (under 1 GB) and the model (about 35 GB), checks
-   them, and prepares the model. You can pause; it carries on where it stopped.
+   them, and prepares the model, which takes a few minutes. You can pause; it carries on where it stopped.
 3. Press **Load model**, then open the **Chat** tab.
 
 Closing the window keeps ezllama running in the tray, next to the clock. Click the icon to open it again;
@@ -57,8 +57,9 @@ checked, and ezllama opens again by itself. Nothing is installed without that bu
 More options looks right away.
 
 Two things are updated this way: the app (on Windows, and the AppImage on Linux), and the engine it downloaded
-at the install. The model's files stay as
-they are. To look for updates, the app asks GitHub for two small files; it sends nothing about you or the PC.
+at the install. The model's downloaded files stay as they are. When an update brings another engine, ezllama
+prepares the model for it again when it opens; that takes a few minutes and downloads under 1 GB. To look for
+updates, the app asks GitHub for two small files; it sends nothing about you or the PC.
 
 ## Using it from other apps
 
@@ -94,9 +95,15 @@ the model too (about 55 GB). If you chose your own folder during the install, de
 | | |
 | --- | --- |
 | `app/` | The desktop app: a Rust backend ([Tauri](https://tauri.app)) and a React window. |
-| `engine/` | The inference engine: [Strata](https://github.com/Niko1221/Strata) built for Qwen4-35B-A3B, its server (OpenAI, Anthropic and Responses APIs) and the model tools. |
-| `scripts/` | Packaging of the engine into the zip the app downloads. |
+| `engine/` | What ezllama adds to the inference engine: the launcher and the prepare step (`engine/tools`), and which release of the engine a package carries (`engine/UPSTREAM.json`). |
+| `scripts/` | Packaging of the engine into the zip the app downloads, the Linux install script, the update manifest. |
+| `site/` | The download page at www.ezllama.eu. |
 | `docs/TUNING.md` | How the engine is laid out on a 16 GB card, with the measurements. |
+
+The engine is [Strata](https://github.com/Niko1221/Strata), as its project publishes it: its server (OpenAI,
+Anthropic and Responses APIs), its installer and the engine program for the PC's graphics card. ezllama's own
+build of an older Strata, which versions up to 0.1.3 ran, was about a third slower and was dropped
+(`docs/TUNING.md`).
 
 The model is [Qwen4-35B-A3B](https://huggingface.co/Qwen/Qwen4-35B-A3B) in Unsloth's
 [UD-IQ4_XS quantization](https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF), with its MTP draft layer (faster
@@ -106,8 +113,11 @@ answers) and image encoder. The model's n-gram table stays on the SSD and is rea
 
 GitHub Actions builds everything that is published (`.github/workflows`):
 
-- `engine.yml` compiles the engine for RTX 30, 40 and 50 cards with CUDA 12.9, on Windows (MSVC) and on Ubuntu
-  22.04, and attaches both packages to the `engine-v1` release. A package reaches PCs that already have one when
+- `engine.yml` makes the engine packages for Windows and Linux and attaches them to the `engine-v2` release.
+  Nothing is compiled: a package is the Strata Terminal of the release named in `engine/UPSTREAM.json` (checked
+  against the SHA-256 written there) plus `engine/tools`. The same job copies that release's signed feed and its
+  engine programs for NVIDIA cards to the `engine-v2` release, unchanged; installs fetch them from there, and
+  Strata's installer checks them against the feed's signature. A package reaches PCs that already have one when
   `engine/PACKAGE_BUILD` is raised.
 - `app.yml` builds the Windows installer and the Linux AppImage, `.deb` and `.rpm`. A tag `v*` publishes them
   together with `latest.json` (`scripts/make_manifest.py`), the file installed apps read to learn of the version;
@@ -115,24 +125,26 @@ GitHub Actions builds everything that is published (`.github/workflows`):
 
 GitHub's machines have no graphics card, so the tests there stop short of loading the model. `app.yml` installs
 and starts the app on Windows and on Linux, lets it install the engine package, and has it update itself from a
-local server. `smoke.yml` prepares the model's real files with the Windows package and runs the server with a
-stand-in engine. Loading the model and chatting are tested on Linux, on an RTX 5080 with 16 GB (`docs/TUNING.md`).
+local server. `smoke.yml` runs the Windows package as far as Strata's installer, which reports the missing card,
+and checks the Windows engine programs on the release against the feed. Preparing, loading the model and chatting
+are tested on Linux, on an RTX 5080 with 16 GB (`docs/TUNING.md`).
 
-To build on your own Linux PC:
+To build on your own PC:
 
 ```sh
-# the engine package (needs the CUDA toolkit; see the script's header)
-LLAMA_DIR=/path/to/llama.cpp scripts/build_engine_linux.sh
+# the engine packages (downloads the Strata Terminal's archives)
+python3 scripts/package_engine.py --os linux --tag engine-v2 --out out
 
 # the app
 cd app && npm install && npm run tauri dev
 ```
 
 `EZLLAMA_ENGINE_DIR=/path/to/out/ezllama-engine-linux-x64` makes the app use a local engine package instead of
-downloading one, and `EZLLAMA_DATA_DIR` moves its data folder.
+downloading one, `EZLLAMA_DATA_DIR` moves its data folder, and `EZLLAMA_STRATA_FEED` names another place for
+Strata's feed (a release folder's address, or a folder).
 
 ## License
 
-MIT for this repository's own code (`LICENSE`). The engine is MIT, by the Strata authors (`engine/LICENSE`), and uses
-parts of llama.cpp / ggml (MIT). The model has its own license (Apache 2.0). The engine package also contains
-NVIDIA's CUDA runtime libraries, redistributed under the CUDA EULA.
+MIT for this repository's own code (`LICENSE`). The engine, Strata, is MIT, by Niko1221 and the Strata
+contributors; its packages carry their own license files, including NVIDIA's for the CUDA runtime libraries, which
+are redistributed under the CUDA EULA. The model has its own license (Apache 2.0).

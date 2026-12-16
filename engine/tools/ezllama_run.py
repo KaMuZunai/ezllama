@@ -1,19 +1,21 @@
-"""tools/ezllama_run.py - start the model for the ezllama app: look at this PC, write the engine's config for it,
-and run the server (serve/server.py) in this process.
+"""tools/ezllama_run.py - start the model for the ezllama app: look at this PC, have Strata write its run config for
+it, and run Strata's server (strata/serve/server.py) in this process.
 
     python tools/ezllama_run.py --model-dir <data>/model --run-dir <data>/run --port 8080 --context 1048576
                                 [--temperature 1.0 --top-p 0.95 --top-k 20] [--vision on|off] [--api-key KEY]
 
-What it decides (the measurements behind each are in docs/TUNING.md):
+The engine is Strata as its project publishes it (tools/ezllama_strata.py).  Its installer decides where the
+model's parts go for the context that is asked; what this launcher decides (the measurements are in
+docs/TUNING.md):
   * the graphics card: the NVIDIA card with the most memory
-  * where the context's K/V lives: up to 65,536 tokens all of it in VRAM; above that 65,536 cells stay in VRAM and
-    the whole K/V sits in page-locked RAM (KV streaming), so the graphics card keeps its room for the model
+  * the context that fits: the asked one, or with --fit the largest smaller notch the free RAM holds
   * the K/V precision: INT8, or 4-bit (half the RAM) when INT8's copy would not leave the RAM the model needs
-  * the model's experts: the graphics card takes as many as fit, and on a PC with less than 48 GB of RAM only the
-    others are kept in RAM (the low-RAM resident mode) instead of all of them
-  * the n-gram table ("engram") is read from the SSD as it is needed and never loaded into RAM
+  * on a PC with less than 48 GB of RAM: the engine keeps in RAM only the experts the graphics card does not
+    hold (--resident-experts) and leaves 3 GiB free.  Strata's own placement for such a PC keeps all of them in
+    RAM, and with a context above 256K that took this 32 GB test PC into swap
+  * the draft layer (MTP) is on: about one and a half times the answering speed
 
-Lines the app reads from stdout:  STATUS <what is happening>
+Lines the app reads from stdout:  STATUS <what is happening>, NOTE <shown under the Load button>, FAIL <the reason>
 """
 from __future__ import annotations
 
@@ -25,22 +27,25 @@ import subprocess
 import sys
 from pathlib import Path
 
-HERE = Path(__file__).resolve().parent
-ENGINE = Path(os.environ.get("EZLLAMA_ENGINE_ROOT") or HERE.parent)   # the package: bin/, serve/, tools/, data/
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import ezllama_strata as es  # noqa: E402
+
 GIB = 1024 ** 3
 
-KV_RESIDENT = 65536                 # cells of each attention layer kept in VRAM when the K/V is streamed
+KV_RESIDENT = 32768                 # cells of each attention layer Strata keeps in VRAM when the K/V is streamed
 KV_BYTES = {"int8": 10565, "q4_0": 5765}   # bytes per context token (10 attention layers; measured)
 CONTEXTS = [1048576, 524288, 262144, 131072, 65536, 32768, 16384]   # the app's notches
-# RAM (GiB; measured, docs/TUNING.md): what the engine, its server and the image encoder use beside the experts and
-# the K/V, and what the engine leaves free before it stops keeping experts in RAM (STRATA_RESIDENT_HEADROOM_GIB)
-ENGINE_RAM = 5.5
-HEADROOM = 3.0
-# VRAM that is not the expert cache (GiB; measured on a 16 GB card): dense weights, the draft layer, prompt buffers
-# and the reserve; tables that grow with the context; the image encoder
-VRAM_BASE = 5.05
-VRAM_PER_1M_CONTEXT = 1.45
-VRAM_VISION = 1.35
+# RAM (GiB; measured with Strata 0.1.81 on a 16 GB card and 32 GB of RAM, docs/TUNING.md): all routed experts; what
+# the engine, its server and the image encoder use beside the experts and the K/V; what must stay free for the rest
+# of the PC; and what the engine itself leaves free before it stops keeping experts in RAM
+EXPERTS = 18.2
+ENGINE_RAM = 5.3
+MARGIN = 2.5
+HEADROOM = 3
+# VRAM that is not the expert cache (GiB; measured): dense weights, the draft layer, the K/V window, prompt buffers
+# and the reserve; and the tables that grow with the context
+VRAM_BASE = 5.7
+VRAM_PER_1M_CONTEXT = 2.12
 
 
 def size(tokens: int) -> str:
@@ -94,95 +99,74 @@ def ram_gib():
     return m.total / GIB, m.available / GIB
 
 
-def experts_gib(pack: Path) -> float:
-    """All routed experts' bytes, from the pack's index header ("... total 17448304640; ...")."""
-    head = (pack / "native_experts.txt").read_text(encoding="utf-8").split("\n", 1)[0]
-    try:
-        return int(head.split("total ", 1)[1].split(";", 1)[0]) / GIB
-    except (IndexError, ValueError):
-        return 16.3
-
-
-def layout(context: int, kv: str, ram_total: float, vram_free_mib: int, experts: float, vision: bool) -> dict:
+def layout(context: int, kv: str, ram_total: float, vram_free_mib: int) -> dict:
     """Where everything goes for one context size and K/V precision, and the RAM that takes."""
     stream = context > KV_RESIDENT
     low_ram = ram_total < 48
-    window = min(context, KV_RESIDENT) * KV_BYTES[kv] / GIB             # the K/V cells kept in VRAM
-    fixed = VRAM_BASE + window + VRAM_PER_1M_CONTEXT * context / 1048576 + (VRAM_VISION if vision else 0)
-    cache = min(experts, max(0.0, vram_free_mib / 1024 - fixed))        # experts the graphics card will hold
-    in_ram = experts - cache if low_ram else experts
+    fixed = VRAM_BASE + VRAM_PER_1M_CONTEXT * context / 1048576
+    cache = min(EXPERTS, max(0.0, vram_free_mib / 1024 - fixed))        # experts the graphics card will hold
+    in_ram = EXPERTS - cache if low_ram else EXPERTS
     kv_ram = context * KV_BYTES[kv] / GIB if stream else 0.0
     return {"context": context, "kv": kv, "stream": stream, "low_ram": low_ram, "in_ram_gib": round(in_ram, 1),
-            "kv_ram_gib": round(kv_ram, 1), "need_gib": round(kv_ram + in_ram + ENGINE_RAM + HEADROOM, 1)}
+            "kv_ram_gib": round(kv_ram, 1), "need_gib": round(kv_ram + in_ram + ENGINE_RAM + MARGIN, 1)}
 
 
-def plan(context: int, fit: bool, ram_total: float, ram_avail: float, vram_free_mib: int, experts: float,
-         vision: bool) -> dict:
+def plan(context: int, fit: bool, ram_total: float, ram_avail: float, vram_free_mib: int) -> dict:
     """The memory layout for this PC.  The asked context with INT8 K/V if the free RAM holds it; else with 4-bit K/V
     (half the RAM for the context, slightly lower precision); else, with `fit`, the largest smaller context that does.
-    A layout that does not fit still runs: the engine then reads part of the model from the SSD while it answers,
-    which is several times slower - so a smaller context that fits is the better choice."""
+    A layout that does not fit still runs: the PC then swaps while the model answers, which is many times slower -
+    so a smaller context that fits is the better choice."""
     tries = [c for c in CONTEXTS if c <= context] if fit else [context]
     if context not in tries:
         tries.insert(0, context)
     first = None
     for c in tries:
         for kv in ("int8", "q4_0"):
-            p = layout(c, kv, ram_total, vram_free_mib, experts, vision)
+            p = layout(c, kv, ram_total, vram_free_mib)
             first = first or p
-            if p["need_gib"] <= ram_avail or not p["stream"]:
+            if p["need_gib"] <= ram_avail:
                 return {**p, "fits": True, "asked": context}
-    return {**first, "fits": False, "asked": context}      # nothing fits: the asked one, and the engine copes
+    # nothing fits: the asked one with the small K/V, or with `fit` the smallest notch
+    last = layout(tries[-1] if fit else context, "q4_0", ram_total, vram_free_mib)
+    return {**last, "fits": False, "asked": context}
 
 
-def build_config(a, prepared: dict, gpu, p: dict) -> dict:
-    root: Path = a.model_dir
-    exe = ".exe" if os.name == "nt" else ""
-    args = ["--pack", str(root / prepared["pack"]), "--native", str(root / prepared["model"]),
-            "--ple-gguf", str(root / prepared["table"]), "--ple-io", "direct",
-            "--expert-cache", "auto", "--expert-profile", str(ENGINE / "data" / "expert-profile.bin"),
-            "--prefill", "auto",
-            # the draft layer (MTP) guesses up to 4 tokens ahead and the model checks them in one pass; the engine's
-            # server mode is built on these windows and does not run without it
-            "--spec", "4", "--mtp", str(root / prepared["mtp"]), "--spec-min-p", "0.7", "--spec-cum-p", "0.35",
-            "--max-context", str(p["context"]), "--kv", p["kv"],
-            # Windows shares the card with the desktop, and a driver that runs out spills into slow shared memory
-            "--vram-reserve-mib", "1000" if os.name == "nt" else "700"]
-    if p["stream"]:
-        args += ["--kv-resident", str(KV_RESIDENT)]
+def write_config(a, home: Path, gpu, p: dict) -> Path:
+    """Strata's installer writes the run config for this context (a second or two: the model is prepared); then
+    the few things that are ezllama's own are set in it."""
+    args = es.setup_args(a.model_dir, home, context=p["context"], kv=p["kv"], vision=a.vision == "on", port=a.port,
+                         gpu=gpu[0] if gpu is not None else None, api_key=a.api_key)
+    # a config left by the last load is not carried over: the installer keeps additions it finds in one
+    for old in (home / "install").glob("strata-*.json*"):
+        try:
+            old.unlink()
+        except OSError:
+            pass
+    said: list = []                 # the installer's own account of the run: for the log when it fails
+    end = es.run_setup(args, home, None, said.append)
+    if end.get("event") != "done":
+        for line in said[-12:]:
+            print(f"[strata] {line.strip()}", flush=True)
+        hint = f" {end['hint']}" if end.get("hint") else ""
+        print(f"FAIL The engine could not be set up: {end.get('message')}.{hint}", flush=True)
+        sys.exit(3)
+    path = Path(end["run_config"])
+    cfg = json.loads(path.read_text(encoding="utf-8"))
+    env = cfg.setdefault("env", {})
     if p["low_ram"]:
-        args += ["--resident-experts"]
-    if a.vision == "on":
-        args += ["--vision"]
-    lib_dirs = [str(d) for d in (ENGINE / "lib", ENGINE / "bin") if d.is_dir()]
-    lib_dirs += [d for d in os.environ.get("EZLLAMA_LIB_DIRS", "").split(os.pathsep) if d]
-    cfg = {
-        "exe": str(ENGINE / "bin" / f"strata{exe}"),
-        "args": args,
-        "fit_max_tokens": True,
-        "cwd": str(a.run_dir),
-        "tokenizer": str(root / prepared["pack"] / "tokenizer"),
-        "model_name": "qwen4-35b-a3b",
-        "log": str(a.run_dir / "engine.log"),
-        "lib_dirs": lib_dirs,
-        "host": "127.0.0.1",
-        "port": a.port,
-        # STRATA_PF_CPU_ROWS=0: the CPU's "row mode" while a prompt is read damages prompts from about 30,000 tokens
-        # on (the model calls the text garbled; docs/TUNING.md).  Off costs no measurable reading speed here.
-        "env": {"STRATA_ADAPT_NOWAIT": "1", "STRATA_GR_V3": "1", "STRATA_RESIDENT_HEADROOM_GIB": str(int(HEADROOM)),
-                "STRATA_PF_CPU_ROWS": "0"},
+        if "--resident-experts" not in cfg["args"]:
+            cfg["args"].append("--resident-experts")
+        env["STRATA_RESIDENT_HEADROOM_GIB"] = str(HEADROOM)
+    cfg.update({
+        "host": "127.0.0.1", "port": a.port, "open_browser": False, "fit_max_tokens": True,
         "sampling": {"temperature": a.temperature, "top_p": a.top_p, "top_k": a.top_k},
-        "anthropic_thinking": "explicit",
-    }
+    })
     if a.api_key:
         cfg["api_key"] = a.api_key
-    if gpu is not None:
-        cfg["gpu"] = gpu[0]
-    if a.vision == "on":
-        cfg["vision"] = {"exe": str(ENGINE / "bin" / f"strata-vision{exe}"), "mmproj": str(root / prepared["mmproj"]),
-                         "model": str(root / prepared["vision_vocab"]), "gpu": True, "max_tokens": 1024,
-                         "min_tokens": 256}
-    return cfg
+    else:
+        cfg.pop("api_key", None)
+    path.write_text(json.dumps(cfg, indent=1), encoding="utf-8")
+    return path
 
 
 def watch_parent(pid: int) -> None:
@@ -226,7 +210,7 @@ class Narrator:
              ("almost ready", "Almost ready")]
 
     def __init__(self, out):
-        self.out, self.buf = out, ""
+        self.out, self.buf, self.waiting = out, "", []
 
     def write(self, s):
         self.out.write(s)
@@ -235,7 +219,11 @@ class Narrator:
             line, self.buf = self.buf.split("\n", 1)
             for key, text in self.STEPS:
                 if key in line:
-                    self.out.write(f"STATUS {text}\n")
+                    self.waiting.append(text)
+        if self.waiting and not self.buf:           # only at the start of a line: the app reads whole lines
+            for text in self.waiting:
+                self.out.write(f"STATUS {text}\n")
+            self.waiting = []
         self.out.flush()
         return len(s)
 
@@ -266,16 +254,15 @@ def main() -> None:
     a.model_dir, a.run_dir = a.model_dir.resolve(), a.run_dir.resolve()   # the config's paths must not depend on the cwd
 
     status("Checking this PC")
-    try:
-        prepared = json.loads((a.model_dir / "prepared.json").read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        sys.exit("the model is not prepared yet (prepared.json is missing): run the install again")
+    if es.read_prepared(a.model_dir) is None:
+        sys.exit("the model is not prepared for this engine yet (prepared.json): run the install again")
+    home = es.home_of(a.model_dir)
     gpu = best_gpu()
     if gpu is None:
         sys.exit("no NVIDIA graphics card answered (nvidia-smi): install the current NVIDIA driver")
     # what the model needs on the card before a single expert is cached there (see VRAM_BASE); with less free it
     # would not load, or crawl
-    need_mib = int((VRAM_BASE + 2.0 + (VRAM_VISION if a.vision == "on" else 0)) * 1024)
+    need_mib = int((VRAM_BASE + 1.5) * 1024)
     if gpu[3] < need_mib:
         status("Waiting for the graphics card to be free")
         gpu = wait_for_vram(gpu, need_mib)
@@ -286,8 +273,7 @@ def main() -> None:
               f"other programs that use the card, then load the model again.", flush=True)
         sys.exit(3)
     ram_total, ram_avail = ram_gib()
-    p = plan(a.context, a.fit == "on", ram_total, ram_avail, gpu[3], experts_gib(a.model_dir / prepared["pack"]),
-             a.vision == "on")
+    p = plan(a.context, a.fit == "on", ram_total, ram_avail, gpu[3])
     print(f"[ezllama] {gpu[1]} ({gpu[2]} MiB, {gpu[3]} MiB free), RAM {ram_total:.1f} GiB ({ram_avail:.1f} available); "
           f"context {p['context']}: K/V {p['kv']}" + (f", streamed ({p['kv_ram_gib']} GiB of RAM)" if p["stream"] else ", in VRAM")
           + (f", experts in RAM ~{p['in_ram_gib']} GiB (low-RAM mode)" if p["low_ram"] else ", all experts in RAM")
@@ -296,22 +282,24 @@ def main() -> None:
         # the app shows this line under the Load button
         print(f"NOTE Loaded with {size(p['context'])} of memory instead of {size(a.context)}: "
               f"this PC has {ram_avail:.0f} GB of RAM free right now. Close other programs and reload for more.", flush=True)
-    elif not p["fits"]:
+    if not p["fits"]:
         print("NOTE Not enough free RAM for this memory size: answers will be slow. Close other programs, or pick a "
               "smaller Memory setting, and reload.", flush=True)
 
     a.run_dir.mkdir(parents=True, exist_ok=True)
-    cfg = build_config(a, prepared, gpu, p)
-    cfg_path = a.run_dir / "strata.json"
-    cfg_path.write_text(json.dumps(cfg, indent=1), encoding="utf-8")
+    cfg_path = write_config(a, home, gpu, p)
     if a.print_config:
-        print(json.dumps(cfg, indent=1))
+        print(cfg_path.read_text(encoding="utf-8"))
         return
 
+    status("Starting the engine")
     if a.parent_pid:
         watch_parent(a.parent_pid)
+    es.apply_env(home)
+    os.chdir(es.STRATA)
     sys.stdout = Narrator(sys.stdout)
-    sys.argv = [str(ENGINE / "serve" / "server.py"), "--engine", "strata", "--config", str(cfg_path), "--port", str(a.port)]
+    sys.argv = [str(es.STRATA / "serve" / "server.py"), "--engine", "strata", "--config", str(cfg_path),
+                "--port", str(a.port)]
     runpy.run_path(sys.argv[0], run_name="__main__")
 
 

@@ -277,8 +277,10 @@ pub fn run() {
                 tray::show_main(app.handle());
             }
             let installed = ctx.setup.lock().unwrap().installed;
-            if !installed && std::env::args().any(|a| a == "--install") {
-                // the install without the button: the build's test starts it this way
+            let upgrade = ctx.setup.lock().unwrap().upgrade;
+            if !installed && (upgrade || std::env::args().any(|a| a == "--install")) {
+                // the install without the button: an installed ezllama getting this version's engine, and the
+                // build's test
                 tauri::async_runtime::spawn(setup::run(ctx.clone()));
             }
             if std::env::args().any(|a| a == "--update") {

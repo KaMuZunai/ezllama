@@ -3,15 +3,15 @@ once per install.  The ezllama app runs it and shows its PROGRESS lines.
 
     python tools/ezllama_prepare.py --model-dir <data>/model
 
-Reads   <model-dir>/gguf/   Unsloth's Qwen4-35B-A3B quant (shard 1 = the model, shard 2 = the n-gram table, which is
-                            used where it is), mtp-*.gguf (the draft layer) and mmproj-*.gguf (the image encoder)
-Writes  <model-dir>/strata/model.gguf         shard 1 in the tensor layout the engine reads (tools/q4_canon.py)
-        <model-dir>/pack/                      the dense tensors, the expert index and the tokenizer (tools/iq_pack.py)
-        <model-dir>/mtp-rt/                    the draft layer's runtime files (tools/q4_mtp_rt.py)
-        <model-dir>/strata/vision-vocab.gguf   the vocabulary alone, for the image encoder
-        <model-dir>/prepared.json              what was made from what; its presence means "ready to load"
+The work is Strata's own installer's (tools/ezllama_strata.py says where it comes from and where it writes):
+  1. the engine program for this PC's graphics card, from the signed feed of the Strata release this package is
+     tied to (about 550 to 800 MB, checked against the feed's signature and test-started)
+  2. the downloaded files are checked, and the model is rewritten into the layout the engine reads (about 20 GB)
+  3. the draft layer's runtime files (MTP: it guesses the next tokens and the model checks them)
+Then <model-dir>/prepared.json is written; its presence, with this version, means "ready to load".
 
-Every step is skipped when its output is already there, so a run that was stopped carries on where it stopped.
+What an earlier ezllama (up to 0.1.3, its own engine) prepared is deleted first: 21 GB this engine does not read.
+A run that was stopped carries on: Strata keeps what is finished.
 Output lines the app reads:  PROGRESS <0..1> <what is happening>
 """
 from __future__ import annotations
@@ -21,46 +21,45 @@ import json
 import os
 import re
 import shutil
-import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 
-HERE = Path(__file__).resolve().parent
-ENGINE = HERE.parent
-sys.path.insert(0, str(HERE))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import ezllama_strata as es  # noqa: E402
 
-PREP_VERSION = 1
-# each step's share of the time, measured on an NVMe SSD (the rewrite of the 20 GB model file dominates)
-SHARE = {"canon": 0.78, "pack": 0.14, "mtp": 0.04, "vision": 0.03, "finish": 0.01}
+# each part's share of the bar (measured on an NVMe SSD with a fast line; the parts without a count of their own
+# are followed by the size of what they write)
+SPANS = {"engine": (0.00, 0.22), "check": (0.22, 0.45), "model": (0.45, 0.88), "draft": (0.88, 0.99)}
+TEXT = {"engine": "Getting the engine for this graphics card", "check": "Checking the model's files",
+        "model": "Rewriting the model for the engine", "draft": "Preparing the helper for faster answers"}
+MODEL_BYTES = 19.9e9          # what part 2 writes (the model in the engine's layout)
+DRAFT_BYTES = 1.5e9           # what part 3 writes (the model's index and the draft layer)
 
 
 def say(frac: float, text: str) -> None:
     print(f"PROGRESS {min(max(frac, 0.0), 1.0):.4f} {text}", flush=True)
 
 
-class Steps:
-    def __init__(self) -> None:
-        self.done = 0.0
+def tree_bytes(root: Path) -> int:
+    total = 0
+    for base, _dirs, files in os.walk(root):
+        for name in files:
+            try:
+                total += os.lstat(os.path.join(base, name)).st_size
+            except OSError:
+                pass
+    return total
 
-    def span(self, name: str):
-        base, share = self.done, SHARE[name]
-        self.done += share
-        return lambda f, text: say(base + share * f, text)
 
-
-def run_tool(script: str, args: list, on_line=None) -> None:
-    """One of the engine's tools as its own process; its output is passed on (the app keeps the last lines for an
-    error message) and `on_line` sees every line."""
-    p = subprocess.Popen([sys.executable, "-u", str(HERE / script), *map(str, args)], stdout=subprocess.PIPE,
-                         stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace")
-    for line in p.stdout:
-        line = line.rstrip()
-        if on_line:
-            on_line(line)
-        print(line, flush=True)
-    if p.wait() != 0:
-        sys.exit(f"{script} failed (exit code {p.returncode})")
+def remove_old(model_dir: Path) -> None:
+    """What ezllama's own engine (up to 0.1.3) made from the downloaded files."""
+    # (their prepared.json stays until this run writes its own: to the app it says "this was a complete install")
+    old = [model_dir / "strata", model_dir / "pack", model_dir / "mtp-rt"]
+    for d in old:
+        if d.is_dir():
+            shutil.rmtree(d, ignore_errors=True)
 
 
 def flush(path: Path) -> None:
@@ -74,49 +73,70 @@ def flush(path: Path) -> None:
         pass
 
 
-def one(folder: Path, pattern: str, what: str) -> Path:
-    found = sorted(folder.glob(pattern))
-    if len(found) != 1:
-        sys.exit(f"{what}: expected one file matching {pattern} in {folder}, found {len(found)}")
-    return found[0]
+class Progress:
+    """Where the bar stands.  Strata's installer says which step it is at; inside a step the bar follows the bytes
+    the step reports, or the size of what it has written so far."""
 
+    def __init__(self, model_dir: Path, home: Path) -> None:
+        self.home = home
+        self.part = "engine"
+        self.engine_bytes = 0.0                 # the engine download's size, once the installer has said it
+        self.engine_base = tree_bytes(home / "components")
+        self.checked: dict = {}                 # file -> bytes checked
+        f = es.model_files(model_dir)
+        self.check_total = float(sum(f[k].stat().st_size for k in ("model", "table")))
+        self.base = {"model": tree_bytes(home / "data")}
+        self.stop = threading.Event()
+        self.lock = threading.Lock()
+        self.shown = -1.0
 
-def strip_generation_tags(template: Path) -> None:
-    """The model's chat template marks the assistant's part with Hugging Face's {% generation %} tags, which plain
-    Jinja does not know.  They mark, they do not change the text: without them the template renders the same."""
-    text = template.read_text(encoding="utf-8")
-    clean = re.sub(r"\{%-?\s*(end)?generation\s*-?%\}", "", text)
-    if clean != text:
-        orig = template.with_name(template.name + ".orig")
-        if not orig.exists():
-            orig.write_text(text, encoding="utf-8")
-        template.write_text(clean, encoding="utf-8")
+    def show(self, inside: float) -> None:
+        lo, hi = SPANS[self.part]
+        frac = lo + (hi - lo) * min(max(inside, 0.0), 1.0)
+        with self.lock:
+            if frac < self.shown and self.part != "engine":
+                frac = self.shown
+            self.shown = frac
+        say(frac, TEXT[self.part])
 
+    def enter(self, part: str) -> None:
+        order = list(SPANS)
+        if order.index(part) > order.index(self.part):
+            self.part = part
+            if part == "draft":
+                self.base["draft"] = tree_bytes(self.home / "data")
+            self.show(0.0)
 
-def write_vision_vocab(model: Path, out: Path) -> None:
-    """The image encoder (strata-vision, llama.cpp's mtmd at the engine's pinned commit) loads the text model for its
-    vocabulary only.  It gets a file with the metadata and no tensors, and with the tokenizer's pre-tokenizer named
-    "qwen35": that llama.cpp has the same rules under that name and does not know "qwen4" yet."""
-    from _paths import add_gguf_py
-    add_gguf_py()
-    import gguf
+    def event(self, e: dict) -> None:
+        kind = e.get("event")
+        if kind == "step":
+            n = int(e.get("n") or 0)
+            self.enter("engine" if n <= 4 else "check" if n == 5 else "model" if n == 6 else "draft")
+        elif kind == "progress":
+            label = str(e.get("label") or "")
+            if label.startswith("Verifying"):
+                self.enter("check")
+                self.checked[label] = float(e.get("done_bytes") or 0)
+                self.show(sum(self.checked.values()) / self.check_total if self.check_total else 0.0)
+        elif kind == "ok" and str(e.get("message") or "").startswith("MTP:"):
+            self.show(1.0)
 
-    r = gguf.GGUFReader(model, "r")
-    arch = r.fields["general.architecture"].contents()
-    tmp = out.with_name(out.name + ".part")
-    w = gguf.GGUFWriter(tmp, arch, use_temp_file=False)
-    for f in r.fields.values():
-        if f.name.startswith("GGUF.") or f.name == "general.architecture" or f.name.startswith("split."):
-            continue
-        vt = f.types[0]
-        st = f.types[-1] if vt == gguf.GGUFValueType.ARRAY else None
-        val = "qwen35" if f.name == "tokenizer.ggml.pre" else f.contents()
-        w.add_key_value(f.name, val, vt, sub_type=st)
-    w.write_header_to_file()
-    w.write_kv_data_to_file()
-    w.write_ti_data_to_file()
-    w.close()
-    tmp.replace(out)
+    def text(self, line: str) -> None:
+        m = re.search(r"Downloading the engine .*\(([\d.,]+) (MB|GB)\)", line)
+        if m:
+            self.engine_bytes = float(m.group(1).replace(",", "")) * (1e9 if m.group(2) == "GB" else 1e6)
+
+    def watch(self) -> None:
+        """The parts that report nothing while they work, followed by what is on the disk."""
+        while not self.stop.wait(1.0):
+            if self.part == "engine" and self.engine_bytes:
+                # the archive as it arrives; unpacking and the test start that follow take a few seconds
+                got = tree_bytes(self.home / "components") - self.engine_base
+                self.show(0.95 * got / self.engine_bytes)
+            elif self.part == "model":
+                self.show((tree_bytes(self.home / "data") - self.base["model"]) / MODEL_BYTES)
+            elif self.part == "draft":
+                self.show((tree_bytes(self.home / "data") - self.base.get("draft", 0)) / DRAFT_BYTES)
 
 
 def main() -> None:
@@ -124,73 +144,48 @@ def main() -> None:
     ap.add_argument("--model-dir", required=True, type=Path)
     a = ap.parse_args()
     root: Path = a.model_dir.resolve()
-    gg = root / "gguf"
-    shard1 = one(gg, "Qwen4-35B-A3B-*-00001-of-00002.gguf", "the model")
-    shard2 = one(gg, "Qwen4-35B-A3B-*-00002-of-00002.gguf", "the n-gram table")
-    mtp = one(gg, "mtp-*.gguf", "the draft layer")
-    mmproj = one(gg, "mmproj-*.gguf", "the image encoder")
-    quant = re.match(r"Qwen4-35B-A3B-(.+)-00001-of-00002\.gguf$", shard1.name).group(1)
-
-    steps = Steps()
+    home = es.home_of(root)
+    if not (es.STRATA / "setup.py").is_file():
+        sys.exit(f"the engine package is incomplete ({es.STRATA / 'setup.py'} is missing): install the engine again")
     t0 = time.time()
+    remove_old(root)
+    for d in ("install", "components", "data"):
+        (home / d).mkdir(parents=True, exist_ok=True)
 
-    # ---- 1. the model in the engine's tensor layout
-    step = steps.span("canon")
-    canon = root / "strata" / "model.gguf"
-    if not canon.exists():
-        canon.parent.mkdir(parents=True, exist_ok=True)
-        step(0, "Rewriting the model for the engine")
-        total = shard1.stat().st_size / 1e9
+    prog = Progress(root, home)
+    prog.show(0.0)
+    watcher = threading.Thread(target=prog.watch, daemon=True)
+    watcher.start()
 
-        def canon_line(line: str) -> None:
-            m = re.match(r"\s+\d+/\d+ ([\d.]+) GB", line)       # "  300/1532 7.9 GB 12 s"
-            if m:
-                step(float(m.group(1)) / total, "Rewriting the model for the engine")
+    def on_event(e: dict) -> None:
+        if e.get("event") in ("ok", "warning", "step"):      # for the log; the app keeps the last lines
+            print(f"[strata] {e.get('title') or e.get('message')}", flush=True)
+        prog.event(e)
 
-        run_tool("q4_canon.py", ["--gguf", shard1, "--out", canon], canon_line)
-        flush(canon)
-    step(1, "Rewriting the model for the engine")
+    def on_text(line: str) -> None:
+        print(f"[strata] {line.strip()}", flush=True)
+        prog.text(line)
 
-    # ---- 2. the pack: dense tensors, the expert index, the tokenizer
-    step = steps.span("pack")
-    pack = root / "pack"
-    if not (pack / ".done").exists():
-        step(0, "Indexing the model")
-        run_tool("iq_pack.py", ["--gguf", canon, "--out", pack, "--compat-bf16"])
-        strip_generation_tags(pack / "tokenizer" / "chat_template.jinja")
-        flush(pack / "dense.bin")
-        (pack / ".done").write_text("ok\n")
-    step(1, "Indexing the model")
+    # the context and the K/V precision are the launcher's to choose at every load; these are only a first config
+    args = es.setup_args(root, home, context=262144, kv="int8", vision=True, port=8080)
+    end = es.run_setup(args, home, on_event, on_text)
+    prog.stop.set()
+    if end.get("event") != "done":
+        print(end.get("message") or "Strata's installer failed", flush=True)
+        if end.get("hint"):
+            print(end["hint"], flush=True)
+        sys.exit(1)
 
-    # ---- 3. the draft layer (MTP: guesses the next tokens, the model checks them)
-    step = steps.span("mtp")
-    rt = root / "mtp-rt"
-    if not (rt / ".done").exists():
-        step(0, "Preparing the helper for faster answers")
-        run_tool("q4_mtp_rt.py", ["--gguf", mtp, "--out", rt])
-        shutil.copyfile(ENGINE / "data" / "draft_vocab.bin", rt / "draft_vocab.bin")
-        (rt / "hnorm").write_text("whole\n")        # the hidden norm over all streams: more drafts accepted
-        flush(rt / "experts.bin")
-        (rt / ".done").write_text("ok\n")
-    step(1, "Preparing the helper for faster answers")
-
-    # ---- 4. the vocabulary for the image encoder
-    step = steps.span("vision")
-    vocab = root / "strata" / "vision-vocab.gguf"
-    if not vocab.exists():
-        step(0, "Preparing the part that reads pictures")
-        write_vision_vocab(canon, vocab)
-    step(1, "Preparing the part that reads pictures")
-
-    step = steps.span("finish")
+    cfg = json.loads(Path(end["run_config"]).read_text(encoding="utf-8"))
+    native = next((cfg["args"][i + 1] for i, x in enumerate(cfg["args"][:-1]) if x == "--native"), None)
+    if native:
+        flush(Path(native))
     (root / "prepared.json").write_text(json.dumps({
-        "version": PREP_VERSION, "quant": quant,
-        "model": str(canon.relative_to(root)), "table": str(shard2.relative_to(root)),
-        "pack": "pack", "mtp": "mtp-rt", "mmproj": str(mmproj.relative_to(root)),
-        "vision_vocab": str(vocab.relative_to(root)),
+        "version": es.PREP_VERSION, "quant": es.MODEL, "strata": es.upstream(),
+        "run_config": end["run_config"],
     }, indent=1), encoding="utf-8")
-    step(1, "Ready")
-    print(f"prepared {quant} in {time.time() - t0:.0f} s", flush=True)
+    say(1.0, "Ready")
+    print(f"prepared {es.MODEL} in {time.time() - t0:.0f} s", flush=True)
 
 
 if __name__ == "__main__":

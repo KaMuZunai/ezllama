@@ -96,7 +96,7 @@ jobs:
           # the first step of the install as the app does it: the engine package is downloaded from the release,
           # checked, unpacked and put in place, and its Python runs.  (The model's 35 GB follow; the app is stopped
           # there.)  Without an engine release yet, this part is skipped.
-          $have = (Invoke-WebRequest -Method Head -UseBasicParsing -SkipHttpErrorCheck "https://github.com/$env:GITHUB_REPOSITORY/releases/download/engine-v1/ezllama-engine-windows-x64.zip.sha256").StatusCode
+          $have = (Invoke-WebRequest -Method Head -UseBasicParsing -SkipHttpErrorCheck "https://github.com/$env:GITHUB_REPOSITORY/releases/download/engine-v2/ezllama-engine-windows-x64.zip.sha256").StatusCode
           if ($have -eq 200) {
             Start-Process -FilePath $exe -ArgumentList "--install"
             $version = Join-Path $data "engine\VERSION"
@@ -107,11 +107,10 @@ jobs:
             Get-Process ezllama -ErrorAction SilentlyContinue | Stop-Process -Force
             Get-ChildItem $data, (Join-Path $data "engine") -ErrorAction SilentlyContinue | Out-Host
             if (!(Test-Path $version)) { throw "the app did not install the engine within ten minutes" }
-            & (Join-Path $data "engine\python\python.exe") -c "import sys; sys.path[:0] = [r'$data\engine', r'$data\engine\tools']; import numpy, jinja2, regex, PIL, psutil, strata_tokenizer; print('the engine package runs:', sys.version.split()[0])"
+            & (Join-Path $data "engine\strata\python\python.exe") -c "import sys, numpy, jinja2, regex, PIL, psutil; print('the engine package runs:', sys.version.split()[0])"
             if ($LASTEXITCODE -ne 0) { throw "the installed engine's Python does not run" }
-            $p = Start-Process -FilePath (Join-Path $data "engine\bin\strata.exe") -ArgumentList "--help" -Wait -PassThru -NoNewWindow -RedirectStandardOutput "$env:RUNNER_TEMP\help.txt" -RedirectStandardError "$env:RUNNER_TEMP\help-err.txt"
-            if ($p.ExitCode -ne 0) { throw "the installed engine does not start (exit code $($p.ExitCode))" }
-            Write-Host "the engine starts"
+            & (Join-Path $data "engine\strata\python\python.exe") (Join-Path $data "engine\tools\ezllama_run.py") --help | Select-Object -First 3
+            if ($LASTEXITCODE -ne 0) { throw "the installed engine's launcher does not run" }
 
             # An update, as the app does it.  A local server offers "version 99.0.0" (this same installer); the
             # installed engine is given build number 0, lower than any published one.  --update presses the button: the
@@ -124,11 +123,13 @@ jobs:
             Start-Process -FilePath python -ArgumentList "-m", "http.server", "8123", "--bind", "127.0.0.1", "--directory", $serve -WindowStyle Hidden
             $build = Join-Path $data "engine\BUILD.json"
             $b0 = Get-Content $build -Raw | ConvertFrom-Json
-            $published = (Invoke-WebRequest -UseBasicParsing -SkipHttpErrorCheck "https://github.com/$env:GITHUB_REPOSITORY/releases/download/engine-v1/ezllama-engine-windows-x64.json")
+            $published = (Invoke-WebRequest -UseBasicParsing -SkipHttpErrorCheck "https://github.com/$env:GITHUB_REPOSITORY/releases/download/engine-v2/ezllama-engine-windows-x64.json")
             $b0 | Add-Member -NotePropertyName build -NotePropertyValue 0 -Force
             $b0 | ConvertTo-Json | Set-Content $build
             New-Item -ItemType Directory -Force (Join-Path $data "model") | Out-Null
-            Set-Content (Join-Path $data "model\prepared.json") "{}"      # "installed": the engine is looked at
+            # "installed": the engine is looked at.  Prepared, and from the Strata release the package is tied to.
+            $release = (Get-Content (Join-Path $data "engine\UPSTREAM.json") -Raw | ConvertFrom-Json).release
+            Set-Content (Join-Path $data "model\prepared.json") "{`"version`": 2, `"strata`": {`"release`": `"$release`"}}"
             Remove-Item (Join-Path $dir "uninstall.exe")
             $env:EZLLAMA_UPDATE_URL = "http://127.0.0.1:8123/latest.json"
             $first = (Start-Process -FilePath $exe -ArgumentList "--update" -PassThru).Id
@@ -253,9 +254,8 @@ jobs:
           ls "$EZLLAMA_DATA_DIR" "$EZLLAMA_DATA_DIR/engine"
           test -f "$EZLLAMA_DATA_DIR/engine/VERSION"
           e="$EZLLAMA_DATA_DIR/engine"
-          "$e/python/bin/python3" -c "import sys; sys.path[:0] = ['$e', '$e/tools']; import numpy, jinja2, regex, PIL, psutil, strata_tokenizer; print('the engine package runs:', sys.version.split()[0])"
-          LD_LIBRARY_PATH="$e/lib" "$e/bin/strata" --help > "$RUNNER_TEMP/help.txt" 2>&1 || true
-          grep -e "--max-context" "$RUNNER_TEMP/help.txt"
+          "$e/strata/python/bin/python3" -c "import sys, numpy, jinja2, regex, PIL, psutil; print('the engine package runs:', sys.version.split()[0])"
+          "$e/strata/python/bin/python3" "$e/tools/ezllama_run.py" --help | head -3
 
           cp "$app" "$RUNNER_TEMP/serve/ezllama.AppImage"
           python3 scripts/make_manifest.py --version 99.0.0 --appimage "$RUNNER_TEMP/serve/ezllama.AppImage" \
@@ -265,7 +265,8 @@ jobs:
           import json, sys
           b = json.load(open(sys.argv[1])); b["build"] = 0; json.dump(b, open(sys.argv[1], "w"))
           EOF
-          mkdir -p "$EZLLAMA_DATA_DIR/model" && echo '{}' > "$EZLLAMA_DATA_DIR/model/prepared.json"
+          mkdir -p "$EZLLAMA_DATA_DIR/model"
+          python3 -c "import json,sys; print(json.dumps({'version': 2, 'strata': {'release': json.load(open(sys.argv[1]))['release']}}))" "$e/UPSTREAM.json" > "$EZLLAMA_DATA_DIR/model/prepared.json"
           before=$(stat -c %i "$app")
           EZLLAMA_UPDATE_URL=http://127.0.0.1:8123/latest.json "$app" --update > "$RUNNER_TEMP/update-run.log" 2>&1 &
           sleep 3; first=$(pgrep -x ezllama | head -1); echo "started as process $first"
@@ -280,7 +281,7 @@ jobs:
           tail -5 "$RUNNER_TEMP/update-run.log" || true
           test -n "$back"
           echo "the AppImage was replaced and the app is back (process $back, was $first)"
-          want=$(curl -sfL "https://github.com/$GITHUB_REPOSITORY/releases/download/engine-v1/ezllama-engine-linux-x64.json" | python3 -c "import json,sys; print(json.load(sys.stdin)['build'])")
+          want=$(curl -sfL "https://github.com/$GITHUB_REPOSITORY/releases/download/engine-v2/ezllama-engine-linux-x64.json" | python3 -c "import json,sys; print(json.load(sys.stdin)['build'])")
           got=$(python3 -c "import json,sys; print(json.load(open(sys.argv[1])).get('build'))" "$e/BUILD.json")
           echo "engine build $got, published $want"
           test "$got" = "$want"

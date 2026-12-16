@@ -11,8 +11,11 @@ use crate::download::{self, PAUSED};
 use crate::paths;
 use crate::state::{SetupState, Shared, Step};
 
-/// The engine release this app version installs (a release of the GitHub repository below).
-pub const ENGINE_TAG: &str = "engine-v1";
+/// The engine release this app version installs (a release of the GitHub repository below).  engine-v1 was ezllama's
+/// own build of the engine; engine-v2 is the Strata project's release, which answers about one and a half times as fast.
+pub const ENGINE_TAG: &str = "engine-v2";
+/// The model as this engine reads it (prepared.json's "version"; tools/ezllama_strata.py PREP_VERSION).
+const PREP_VERSION: u64 = 2;
 pub const REPO: &str = "KaMuZunai/ezllama";
 
 /// Unsloth's Qwen4-35B-A3B GGUFs at a fixed revision, so every install gets the same bytes.
@@ -87,13 +90,35 @@ pub fn engine_asset() -> String {
 fn engine_done() -> bool {
     let dir = paths::engine_dir();
     if paths::engine_is_local() {
-        return dir.join("serve").is_dir();
+        return dir.join("strata").join("setup.py").is_file();
     }
     std::fs::read_to_string(dir.join("VERSION")).map(|v| v.trim() == ENGINE_TAG).unwrap_or(false)
 }
 
+fn json_file(path: &Path) -> Option<serde_json::Value> {
+    serde_json::from_str(&std::fs::read_to_string(path).ok()?).ok()
+}
+
+/// The model is prepared for the engine that is installed: by this engine generation, and from the Strata release
+/// the engine package is tied to (a package with a newer one prepares again: it fetches that release's engine
+/// program, and keeps the model's files where their layout did not change).
 fn prepared() -> bool {
-    paths::model_dir().join("prepared.json").exists()
+    let Some(p) = json_file(&paths::model_dir().join("prepared.json")) else { return false };
+    if p.get("version").and_then(|v| v.as_u64()) != Some(PREP_VERSION) {
+        return false;
+    }
+    match json_file(&paths::engine_dir().join("UPSTREAM.json")) {
+        Some(up) => up.get("release") == p.get("strata").and_then(|s| s.get("release")),
+        None => true, // no engine package to compare with (it is being replaced): the engine step comes first
+    }
+}
+
+/// An install that was complete is being moved to this version's engine (from an earlier ezllama, or to a newer
+/// engine package): the model's files are all here, and only the engine and the preparation are to do.  Nothing is
+/// asked for that; it starts by itself.  prepared.json, of whatever engine, is what says "was complete".
+pub fn is_upgrade() -> bool {
+    let had = paths::model_dir().join("prepared.json").exists();
+    had && !(engine_done() && prepared()) && MODEL_FILES.iter().all(file_done)
 }
 
 fn step(id: &str, title: &str, done: bool) -> Step {
@@ -111,6 +136,7 @@ pub fn initial_state() -> SetupState {
     let m = p || MODEL_FILES.iter().all(file_done);
     SetupState {
         installed: e && m && p,
+        upgrade: is_upgrade(),
         running: false,
         steps: vec![step("engine", "Engine", e), step("model", "AI model", m), step("prepare", "Getting the model ready", p)],
         download_gb: (model_bytes() as f64 / 1e9).round() as u64 + ENGINE_GB,
@@ -191,8 +217,25 @@ pub async fn run(ctx: Shared) {
         let mut s = ctx.setup.lock().unwrap();
         s.running = false;
         s.installed = true;
+        s.upgrade = false;
     }
     ctx.emit_setup();
+}
+
+/// After an update replaced the engine package: when the new one is tied to another Strata release, the model is
+/// prepared again (the window shows the steps).  True if that was started.
+pub fn prepare_again_if_needed(ctx: &Shared) -> bool {
+    if ctx.setup.lock().unwrap().running {
+        return true;
+    }
+    let fresh = initial_state();
+    if fresh.installed {
+        return false;
+    }
+    *ctx.setup.lock().unwrap() = fresh;
+    ctx.emit_setup();
+    tauri::async_runtime::spawn(run(ctx.clone()));
+    true
 }
 
 pub fn cancel(ctx: &Shared) {

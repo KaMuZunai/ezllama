@@ -310,7 +310,7 @@ async fn run(ctx: &Shared) -> Result<bool> {
     let Some((m, w)) = manifest.zip(installer) else {
         // nothing this app installs itself (no newer app, or a package the system's installer owns): the model
         // comes back if it was loaded
-        if engine.is_some() && was_loaded {
+        if engine.is_some() && !setup::prepare_again_if_needed(ctx) && was_loaded {
             tauri::async_runtime::spawn(model::load(ctx.clone()));
         }
         return Ok(false);

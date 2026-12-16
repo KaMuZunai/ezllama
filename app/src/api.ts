@@ -29,7 +29,7 @@ export type Step = {
   etaS: number | null;
   error: string | null;
 };
-export type SetupState = { installed: boolean; running: boolean; steps: Step[]; downloadGb: number; diskGb: number };
+export type SetupState = { installed: boolean; upgrade: boolean; running: boolean; steps: Step[]; downloadGb: number; diskGb: number };
 
 export type Thinking = "off" | "low" | "high" | "xhigh";
 export type Settings = {
@@ -160,7 +160,7 @@ const mockSteps = (): Step[] =>
     etaS: null, error: null,
   }));
 const mock = {
-  setup: { installed: q.get("view") !== "setup", running: false, steps: mockSteps(), downloadGb: 36, diskGb: 60 } as SetupState,
+  setup: { installed: q.get("view") !== "setup", upgrade: q.get("upgrade") === "1", running: q.get("upgrade") === "1", steps: mockSteps(), downloadGb: 36, diskGb: 60 } as SetupState,
   settings: {
     context: 1048576, temperature: 1.0, topP: 0.95, topK: 20, thinking: "high", vision: true,
     autoLoad: false, autostart: false, closeToTray: true, port: 8080,

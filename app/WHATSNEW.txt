@@ -1,1 +1,1 @@
-ezllama is now available for Linux too.
+Answers come about one and a half times as fast: ezllama now runs the Strata project's own engine. After the update it gets the model ready for the new engine, which takes a few minutes.

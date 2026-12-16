@@ -47,8 +47,9 @@ pub fn set_data_dir(dir: &std::path::Path) -> std::io::Result<()> {
     std::fs::write(f, serde_json::json!({ "dataDir": dir }).to_string())
 }
 
-/// The engine package: a folder with bin/, python/, serve/, tools/ and VERSION.  EZLLAMA_ENGINE_DIR points a
-/// development build at a locally built one (then nothing is downloaded for it).
+/// The engine package: a folder with strata/ (the Strata Terminal, with its own Python), tools/ (ezllama's launcher
+/// and prepare step) and VERSION.  EZLLAMA_ENGINE_DIR points a development build at a local one (then nothing is
+/// downloaded for it).
 pub fn engine_dir() -> PathBuf {
     match std::env::var("EZLLAMA_ENGINE_DIR") {
         Ok(d) if !d.is_empty() => PathBuf::from(d),
@@ -69,6 +70,6 @@ pub fn run_dir() -> PathBuf {
 }
 
 pub fn python() -> PathBuf {
-    let e = engine_dir().join("python");
+    let e = engine_dir().join("strata").join("python");
     if cfg!(windows) { e.join("python.exe") } else { e.join("bin").join("python3") }
 }

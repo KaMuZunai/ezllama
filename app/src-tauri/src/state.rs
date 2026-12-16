@@ -113,6 +113,8 @@ pub struct Step {
 #[serde(rename_all = "camelCase")]
 pub struct SetupState {
     pub installed: bool,
+    /// not a first install: an installed ezllama is getting this version's engine
+    pub upgrade: bool,
     pub running: bool,
     pub steps: Vec<Step>,
     pub download_gb: u64,

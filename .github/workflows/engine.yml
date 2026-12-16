@@ -1,5 +1,10 @@
-# Builds the engine packages the app downloads (engine + CUDA runtime + a private Python), for Windows and for
-# Linux, and attaches them to the engine release.
+# Builds the engine packages the app downloads, for Windows and for Linux, and attaches them to the engine release.
+#
+# The engine is Strata (https://github.com/Niko1221/Strata) as its project publishes it: nothing is compiled here.
+# A package is the Strata Terminal of the release named in engine/UPSTREAM.json plus ezllama's launcher and prepare
+# step.  The engine program for a PC's graphics card is fetched by Strata's installer from the signed feed of that
+# release; the feed and the programs for NVIDIA cards are copied to ezllama's engine release, unchanged, so an
+# install does not depend on a file of another project staying where it is.
 name: engine
 
 on:
@@ -7,9 +12,9 @@ on:
     inputs:
       tag:
         description: "Engine release tag to publish to"
-        default: "engine-v1"
+        default: "engine-v2"
       publish:
-        description: "Upload the package to that release"
+        description: "Upload the packages to that release"
         type: boolean
         default: true
   push:
@@ -17,204 +22,101 @@ on:
     paths:
       - "engine/**"
       - "scripts/package_engine.py"
-      - "scripts/build_engine_linux.sh"
       - ".github/workflows/engine.yml"
 
 permissions:
   contents: write
 
-# a newer push replaces a build that is still running
+# a newer push replaces a run that is still going
 concurrency:
   group: engine-${{ github.ref }}
   cancel-in-progress: true
 
 env:
-  LLAMA_COMMIT: 3cf03257f219afbe7334045ff7c6a06ac68c627d
-  ENGINE_TAG: ${{ inputs.tag || 'engine-v1' }}
-  # the graphics cards the engine is compiled for: RTX 30 (86), RTX 40 (89), RTX 50 (120)
-  CUDA_ARCHS: "86;89;120"
+  ENGINE_TAG: ${{ inputs.tag || 'engine-v2' }}
 
 jobs:
-  windows:
-    runs-on: windows-2022
-    timeout-minutes: 180
-    steps:
-      - uses: actions/checkout@v4
-
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-
-      # The compiled programs depend only on the engine's C++ and CUDA sources: a change to the Python side (server,
-      # tools) repackages them without compiling again.
-      - name: Compiled programs from an earlier run
-        id: built
-        uses: actions/cache@v4
-        with:
-          path: built
-          key: engine-windows-${{ env.CUDA_ARCHS }}-${{ env.LLAMA_COMMIT }}-${{ hashFiles('engine/src/**', 'engine/include/**', 'engine/CMakeLists.txt', 'engine/cmake/**', 'engine/third_party/**', 'engine/tools/vision/**') }}
-
-      - name: CUDA toolkit
-        if: steps.built.outputs.cache-hit != 'true'
-        uses: Jimver/cuda-toolkit@v0.2.36
-        with:
-          cuda: "12.9.1"
-          method: network
-          sub-packages: '["nvcc", "cudart", "cublas", "cublas_dev"]'
-
-      - name: llama.cpp at the pinned commit (ggml for the engine, mtmd for the image encoder, gguf-py for the tools)
-        shell: bash
-        run: |
-          curl -sSfL --retry 5 --retry-all-errors -o llama.zip "https://github.com/ggml-org/llama.cpp/archive/${LLAMA_COMMIT}.zip"
-          unzip -q llama.zip
-          mv "llama.cpp-${LLAMA_COMMIT}" llama.cpp
-
-      - name: Build the engine
-        if: steps.built.outputs.cache-hit != 'true'
-        shell: cmd
-        run: |
-          call "C:\Program Files\Microsoft Visual Studio\2022\Enterprise\VC\Auxiliary\Build\vcvars64.bat" || exit /b 1
-          cmake -G Ninja -S engine -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=cl -DCMAKE_CXX_COMPILER=cl ^
-            -DSTRATA_ENABLE_CUDA=ON -DSTRATA_BUILD_TESTS=OFF -DSTRATA_PORTABLE=ON -DSTRATA_MODEL=qwen4-35b-a3b ^
-            "-DCMAKE_CUDA_ARCHITECTURES=%CUDA_ARCHS%" "-DSTRATA_GGML_DIR=%GITHUB_WORKSPACE%\llama.cpp" || exit /b 1
-          cmake --build build --target strata -- -k 0 || exit /b 1
-
-      - name: Build the image encoder
-        if: steps.built.outputs.cache-hit != 'true'
-        shell: cmd
-        run: |
-          call "C:\Program Files\Microsoft Visual Studio\2022\Enterprise\VC\Auxiliary\Build\vcvars64.bat" || exit /b 1
-          cmake -G Ninja -S engine\tools\vision -B build-vision -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=cl -DCMAKE_CXX_COMPILER=cl ^
-            -DSTRATA_VISION_CUDA=ON -DSTRATA_PORTABLE=ON "-DCMAKE_CUDA_ARCHITECTURES=%CUDA_ARCHS%" ^
-            "-DLLAMA_DIR=%GITHUB_WORKSPACE%\llama.cpp" || exit /b 1
-          cmake --build build-vision --target strata-vision || exit /b 1
-
-      - name: Keep the compiled programs and NVIDIA's runtime DLLs for the next run
-        if: steps.built.outputs.cache-hit != 'true'
-        shell: cmd
-        run: |
-          mkdir built
-          copy build\strata.exe built\ || exit /b 1
-          copy build-vision\bin\strata-vision.exe built\ || exit /b 1
-          copy "%CUDA_PATH%\bin\cudart64_*.dll" built\ || exit /b 1
-          copy "%CUDA_PATH%\bin\cublas64_*.dll" built\ || exit /b 1
-          copy "%CUDA_PATH%\bin\cublasLt64_*.dll" built\ || exit /b 1
-
-      - name: Package
-        shell: cmd
-        run: |
-          python scripts\package_engine.py --strata built\strata.exe --vision built\strata-vision.exe ^
-            --cuda-libs built --llama llama.cpp --tag %ENGINE_TAG% --out out ^
-            --build-info "{\"cuda\": \"12.9.1\", \"archs\": \"%CUDA_ARCHS%\"}" || exit /b 1
-
-      - uses: actions/upload-artifact@v4
-        with:
-          name: ezllama-engine-windows-x64
-          path: |
-            out/ezllama-engine-windows-x64.zip
-            out/ezllama-engine-windows-x64.zip.sha256
-            out/ezllama-engine-windows-x64.json
-          compression-level: 0
-          retention-days: 14
-
-      - name: Publish to the engine release
-        if: github.event_name == 'push' || inputs.publish
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          gh release view "$ENGINE_TAG" >/dev/null 2>&1 || gh release create "$ENGINE_TAG" --latest=false --title "Engine ($ENGINE_TAG)" \
-            --notes "The engine package the ezllama app downloads on its first run. Not meant to be installed by hand."
-          # the description last: an app that sees the new one finds the package it describes
-          gh release upload "$ENGINE_TAG" out/ezllama-engine-windows-x64.zip out/ezllama-engine-windows-x64.zip.sha256 --clobber
-          gh release upload "$ENGINE_TAG" out/ezllama-engine-windows-x64.json --clobber
-
-  # Ubuntu 22.04: programs built there run on every distribution with glibc 2.35 or newer (Ubuntu 22.04, Debian 12,
-  # Fedora 36 and later).  The C++ runtime is linked in.
-  linux:
+  package:
     runs-on: ubuntu-22.04
-    timeout-minutes: 180
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
 
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-
-      - name: Compiled programs from an earlier run
-        id: built
-        uses: actions/cache/restore@v4
-        with:
-          path: built
-          key: engine-linux-${{ env.CUDA_ARCHS }}-${{ env.LLAMA_COMMIT }}-${{ hashFiles('engine/src/**', 'engine/include/**', 'engine/CMakeLists.txt', 'engine/cmake/**', 'engine/third_party/**', 'engine/tools/vision/**', 'scripts/build_engine_linux.sh') }}
-
-      - name: CUDA toolkit
-        if: steps.built.outputs.cache-hit != 'true'
-        uses: Jimver/cuda-toolkit@v0.2.36
-        with:
-          cuda: "12.9.1"
-          method: network
-          sub-packages: '["nvcc", "cudart", "cudart-dev"]'
-          non-cuda-sub-packages: '["libcublas", "libcublas-dev"]'
-
-      - name: llama.cpp at the pinned commit
+      - name: Package (the Strata Terminal's archives are checked against engine/UPSTREAM.json)
         run: |
-          curl -sSfL --retry 5 --retry-all-errors -o llama.zip "https://github.com/ggml-org/llama.cpp/archive/${LLAMA_COMMIT}.zip"
-          unzip -q llama.zip
-          mv "llama.cpp-${LLAMA_COMMIT}" llama.cpp
+          python3 scripts/package_engine.py --os linux --tag "$ENGINE_TAG" --out out
+          python3 scripts/package_engine.py --os windows --tag "$ENGINE_TAG" --out out
+          ls -la out; cat out/*.json
 
-      - name: Build the engine and the image encoder
-        if: steps.built.outputs.cache-hit != 'true'
+      # This machine has no graphics card.  What can be shown here: the package's own Python runs the launcher, and
+      # the prepare step gets as far as Strata's installer, which says in plain words that no NVIDIA card answered.
+      - name: The Linux package runs as far as a PC without a graphics card goes
         run: |
-          sudo apt-get update -q && sudo apt-get install -y -q ninja-build
-          ls "$CUDA_PATH" "$CUDA_PATH/lib64" | head -60
-          CC=gcc-12 CXX=g++-12 CUDA_HOME="$CUDA_PATH" LLAMA_DIR="$PWD/llama.cpp" BUILD_ONLY=1 scripts/build_engine_linux.sh
-          mkdir built
-          cp build/linux/engine/strata build/linux/vision/bin/strata-vision built/
-          # NVIDIA's runtime libraries under the names the programs load (libcudart.so.12, ...)
-          for lib in libcudart libcublas libcublasLt; do cp -L "$CUDA_PATH"/lib64/$lib.so.[0-9]* built/ ; done
-          ls -la built
+          mkdir -p "$RUNNER_TEMP/t/engine" "$RUNNER_TEMP/t/data/model/gguf"
+          cd "$RUNNER_TEMP/t/engine" && unzip -q "$GITHUB_WORKSPACE/out/ezllama-engine-linux-x64.zip"
+          cat VERSION; echo; cat BUILD.json UPSTREAM.json
+          ./strata/python/bin/python3 tools/ezllama_run.py --help | head -5
+          cd "$RUNNER_TEMP/t/data/model/gguf"
+          touch Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf Qwen4-35B-A3B-UD-IQ4_XS-00002-of-00002.gguf mtp-Qwen4-35B-A3B-Q8_0.gguf mmproj-F16.gguf
+          cd "$RUNNER_TEMP/t/engine"
+          code=0
+          ./strata/python/bin/python3 -u tools/ezllama_prepare.py --model-dir "$RUNNER_TEMP/t/data/model" > "$RUNNER_TEMP/prepare.log" 2>&1 || code=$?
+          cat "$RUNNER_TEMP/prepare.log"
+          test "$code" -eq 1
+          grep -q "no NVIDIA GPU found" "$RUNNER_TEMP/prepare.log"
+          test ! -e "$RUNNER_TEMP/t/data/model/prepared.json"
 
-      # kept right away: a later step that fails must not cost the half hour of compiling again
-      - name: Keep the compiled programs for the next run
-        if: steps.built.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v4
-        with:
-          path: built
-          key: ${{ steps.built.outputs.cache-primary-key }}
-
-      - name: Package
-        run: |
-          python scripts/package_engine.py --strata built/strata --vision built/strata-vision --cuda-libs built \
-            --llama llama.cpp --tag "$ENGINE_TAG" --out out --build-info "{\"cuda\": \"12.9.1\", \"archs\": \"$CUDA_ARCHS\"}"
-
-      - name: The programs start, and what they need of the system
-        run: |
-          pkg=out/ezllama-engine-linux-x64
-          for exe in strata strata-vision; do
-            echo "$exe needs glibc $(objdump -T $pkg/bin/$exe | grep -o 'GLIBC_[0-9.]*' | sort -uV | tail -1)"
-            LD_LIBRARY_PATH=$pkg/lib ldd $pkg/bin/$exe | grep -v -E "linux-vdso|ld-linux" | sed 's/ (0x.*//'
-          done
-          # libcuda.so.1 is the NVIDIA driver's; this machine has none, so only the engine can be started here
-          LD_LIBRARY_PATH=$pkg/lib $pkg/bin/strata --help > help.txt 2>&1 || true
-          grep -e "--max-context" help.txt
-
-      - uses: actions/upload-artifact@v4
-        with:
-          name: ezllama-engine-linux-x64
-          path: |
-            out/ezllama-engine-linux-x64.zip
-            out/ezllama-engine-linux-x64.zip.sha256
-            out/ezllama-engine-linux-x64.json
-          compression-level: 0
-          retention-days: 14
-
-      - name: Publish to the engine release
+      - name: Copy the feed and the NVIDIA engine programs of the Strata release to the engine release
         if: github.event_name == 'push' || inputs.publish
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          up=$(python3 -c "import json; d=json.load(open('engine/UPSTREAM.json')); print(d['repo'], d['release'])")
+          repo=${up% *}; rel=${up#* }
           gh release view "$ENGINE_TAG" >/dev/null 2>&1 || gh release create "$ENGINE_TAG" --latest=false --title "Engine ($ENGINE_TAG)" \
-            --notes "The engine package the ezllama app downloads on its first run. Not meant to be installed by hand."
-          gh release upload "$ENGINE_TAG" out/ezllama-engine-linux-x64.zip out/ezllama-engine-linux-x64.zip.sha256 --clobber
-          gh release upload "$ENGINE_TAG" out/ezllama-engine-linux-x64.json --clobber
+            --notes "The engine the ezllama app downloads on first run: [Strata](https://github.com/$repo) $rel (MIT), as its project publishes it, with ezllama's launcher. The strata-* files are unchanged copies from that release. Not meant to be downloaded by hand."
+          gh release view "$ENGINE_TAG" --json assets --jq '.assets[] | "\(.name) \(.size)"' > have.txt
+          mkdir -p mirror
+          gh release download "$rel" --repo "$repo" --pattern strata-feed.json --pattern strata-feed.json.sig --dir mirror
+          python3 - <<'EOF' > todo.txt
+          import json
+          up = json.load(open("engine/UPSTREAM.json"))
+          feed = json.load(open("mirror/strata-feed.json"))
+          by_name = {p["url"]: p for part in feed.values() if isinstance(part, dict) for p in part.get("packages", [])}
+          have = dict(line.rsplit(" ", 1) for line in open("have.txt").read().splitlines() if " " in line)
+          for name in up["mirror"]:
+              if name.startswith("strata-feed.json"):
+                  continue
+              p = by_name[name]          # a name the feed does not list is a mistake in UPSTREAM.json
+              if have.get(name) != str(p["size"]):
+                  print(name, p["sha256"])
+          EOF
+          cat todo.txt
+          while read -r name sha; do
+            gh release download "$rel" --repo "$repo" --pattern "$name" --dir mirror
+            echo "$sha  mirror/$name" | sha256sum -c -
+            gh release upload "$ENGINE_TAG" "mirror/$name" --clobber
+            rm "mirror/$name"
+          done < todo.txt
+          # the feed last: it names the files above
+          gh release upload "$ENGINE_TAG" mirror/strata-feed.json mirror/strata-feed.json.sig --clobber
+
+      - name: Publish the packages
+        if: github.event_name == 'push' || inputs.publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # each .json last: it is what tells installed apps that a newer package is there
+          for os in linux windows; do
+            gh release upload "$ENGINE_TAG" "out/ezllama-engine-$os-x64.zip" "out/ezllama-engine-$os-x64.zip.sha256" --clobber
+            gh release upload "$ENGINE_TAG" "out/ezllama-engine-$os-x64.json" --clobber
+          done
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ezllama-engine-packages
+          path: |
+            out/*.zip
+            out/*.sha256
+            out/*.json
+          retention-days: 14

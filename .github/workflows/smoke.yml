@@ -1,6 +1,7 @@
 # Tests the published Windows engine package on a Windows machine, as far as that goes without a graphics card:
-# the programs start, the model's real files are prepared, the launcher plans a config, and the server answers
-# through the model's real tokenizer and chat template with a stand-in engine.
+# the package's own Python runs ezllama's launcher and Strata's installer, the installer's account of the PC reaches
+# the prepare step, and the engine programs the feed names for Windows are the files on the engine release and load
+# nothing a PC with an NVIDIA driver lacks.
 name: smoke
 
 # Run it from the Actions page, or push the commit to test to the branch "smoke".
@@ -9,7 +10,7 @@ on:
     inputs:
       tag:
         description: "Engine release tag to test"
-        default: "engine-v1"
+        default: "engine-v2"
   push:
     branches: [smoke]
 
@@ -17,9 +18,8 @@ permissions:
   contents: read
 
 env:
-  ENGINE_TAG: ${{ inputs.tag || 'engine-v1' }}
-  HF: https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF/resolve/85a51187d937d87d799be9a10fa30732ee31432c
-  # the workspace drive is small; the model goes on C:
+  ENGINE_TAG: ${{ inputs.tag || 'engine-v2' }}
+  # the workspace drive is small
   WORK: C:\ezllama-smoke
   # as the app starts the package's Python
   PYTHONUTF8: "1"
@@ -28,7 +28,7 @@ env:
 jobs:
   windows:
     runs-on: windows-2022
-    timeout-minutes: 90
+    timeout-minutes: 60
     steps:
       - name: The engine package from the release
         shell: bash
@@ -39,75 +39,76 @@ jobs:
           gh release download "$ENGINE_TAG" --repo "$GITHUB_REPOSITORY" --pattern "ezllama-engine-windows-x64.zip*" --dir "$W/dl"
           cd "$W/dl" && tr -d '\r' < ezllama-engine-windows-x64.zip.sha256 | sha256sum -c -
           cd "$W/engine" && unzip -q ../dl/ezllama-engine-windows-x64.zip && rm ../dl/ezllama-engine-windows-x64.zip
-          ls; cat VERSION; echo; cat BUILD.json; ls -la bin
+          ls; cat VERSION; echo; cat BUILD.json UPSTREAM.json
 
-      # Both programs carry their C++ runtime inside; what they load is Windows itself, NVIDIA's runtime DLLs beside
-      # them, and (the image encoder) nvcuda.dll, which the NVIDIA driver installs.  This machine has no such driver,
-      # so only the engine can be started here.
-      - name: The programs need no DLL that a PC with an NVIDIA driver lacks, and the engine starts
+      - name: The package's Python runs the launcher and Strata's command line
+        shell: cmd
+        run: |
+          %WORK%\engine\strata\python\python.exe -u %WORK%\engine\tools\ezllama_run.py --help || exit /b 1
+          %WORK%\engine\strata\python\python.exe -c "import numpy, jinja2, regex, PIL, psutil, requests; print('packages ok')" || exit /b 1
+          %WORK%\engine\strata\python\python.exe %WORK%\engine\strata\strata.py --version
+
+      # No graphics card here: Strata's installer stops at its first step and says so.  That the words arrive shows
+      # the whole chain on Windows: the launcher's environment, the installer started with the package's Python, its
+      # events read back.  Nothing of Strata's may land in this user's own folders.
+      - name: The prepare step reaches Strata's installer, which reports the missing graphics card
         shell: bash
         run: |
           W=$(cygpath -u "$WORK")
-          python -m pip install -q --disable-pip-version-check pefile
-          python - "$WORK" <<'EOF'
-          import sys, pathlib, pefile
-          bin = pathlib.Path(sys.argv[1]) / "engine" / "bin"
-          beside = {p.name.lower() for p in bin.glob("*.dll")}
-          system = {"kernel32.dll", "advapi32.dll"}
-          bad = False
-          for exe, driver in (("strata.exe", set()), ("strata-vision.exe", {"nvcuda.dll"})):
-              pe = pefile.PE(str(bin / exe), fast_load=True)
-              pe.parse_data_directories(directories=[pefile.DIRECTORY_ENTRY["IMAGE_DIRECTORY_ENTRY_IMPORT"]])
-              needs = {e.dll.decode().lower() for e in pe.DIRECTORY_ENTRY_IMPORT}
-              extra = needs - beside - system - driver
-              print(exe, "loads", sorted(needs), "- unexpected:", sorted(extra))
-              bad |= bool(extra)
-          sys.exit(1 if bad else 0)
-          EOF
-          "$W/engine/bin/strata.exe" --help > "$W/help.txt" 2>&1
-          grep -e "--max-context" -e "--kv-resident" -e "--resident-experts" "$W/help.txt"
-          test "$(grep -c -e "--max-context" -e "--kv-resident N" -e "--resident-experts " "$W/help.txt")" -ge 3
+          cd "$W/data/model/gguf"
+          touch Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf Qwen4-35B-A3B-UD-IQ4_XS-00002-of-00002.gguf mtp-Qwen4-35B-A3B-Q8_0.gguf mmproj-F16.gguf
+          code=0
+          "$W/engine/strata/python/python.exe" -u "$W/engine/tools/ezllama_prepare.py" --model-dir "$WORK\\data\\model" > "$W/prepare.log" 2>&1 || code=$?
+          cat "$W/prepare.log"; echo "exit code $code"
+          test "$code" -eq 1
+          grep -q -i "no NVIDIA GPU found\|nvidia-smi" "$W/prepare.log"
+          test ! -e "$W/data/model/prepared.json"
+          ls -la "$W/data" "$W/data/strata" || true
+          test ! -e "$(cygpath -u "$LOCALAPPDATA")/Strata"
+          test ! -e "$(cygpath -u "$APPDATA")/Strata"
 
-      - name: The model's files (the n-gram table is only named, not read, by the preparation)
+      - name: The engine programs the feed names for Windows are on the release, whole, and need only NVIDIA's driver
         shell: bash
-        run: |
-          cd "$(cygpath -u "$WORK")/data/model/gguf"
-          curl -sSL --retry 5 --retry-all-errors -C - -O "$HF/UD-IQ4_XS/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf"
-          curl -sSL --retry 5 --retry-all-errors -C - -O "$HF/MTP/mtp-Qwen4-35B-A3B-Q8_0.gguf"
-          : > Qwen4-35B-A3B-UD-IQ4_XS-00002-of-00002.gguf
-          : > mmproj-F16.gguf
-          ls -la
-
-      - name: Prepare the model
-        shell: cmd
-        run: |
-          %WORK%\engine\python\python.exe -u %WORK%\engine\tools\ezllama_prepare.py --model-dir %WORK%\data\model || exit /b 1
-          type %WORK%\data\model\prepared.json
-          dir %WORK%\data\model\pack %WORK%\data\model\pack\tokenizer %WORK%\data\model\mtp-rt %WORK%\data\model\strata
-
-      - name: The launcher plans a config (a 16 GB card stands in)
-        shell: cmd
         env:
-          EZLLAMA_TEST_GPU: "0, NVIDIA GeForce RTX 5060 Ti, 16311, 15200"
+          GH_TOKEN: ${{ github.token }}
         run: |
-          %WORK%\engine\python\python.exe -u %WORK%\engine\tools\ezllama_run.py --model-dir %WORK%\data\model --run-dir %WORK%\data\run --context 1048576 --api-key ez-0123456789abcdef --print-config || exit /b 1
-
-      - name: The server answers through the real tokenizer and chat template (a stand-in engine)
-        shell: bash
-        run: |
-          W=$(cygpath -u "$WORK")
-          "$W/engine/python/python.exe" -u "$W/engine/serve/server.py" --engine mock --tokenizer "$W/data/model/pack/tokenizer" --port 8095 > "$W/server.log" 2>&1 &
-          for i in $(seq 1 60); do curl -s -m 2 http://127.0.0.1:8095/health && break; sleep 1; done; echo
-          # the bodies come from files: a command line on Windows would not keep them UTF-8
-          cd "$W"
-          cat > "$W/chat.json" <<'EOF'
-          {"messages":[{"role":"system","content":"You are helpful."},{"role":"user","content":"Hello there, how are you? Grüße, 你好."}],"max_tokens":64,"reasoning_effort":"high"}
-          EOF
-          cat > "$W/count.json" <<'EOF'
-          {"model":"x","messages":[{"role":"user","content":"Hello there, how are you? Grüße, 你好."}]}
-          EOF
-          out=$(curl -s -m 60 -X POST http://127.0.0.1:8095/v1/chat/completions -H "Content-Type: application/json" --data-binary @chat.json)
-          echo "$out"; cat "$W/server.log"
-          echo "$out" | grep -q "Hello from the mock engine" || exit 1
-          count=$(curl -s -m 10 -X POST http://127.0.0.1:8095/v1/messages/count_tokens -H "Content-Type: application/json" --data-binary @count.json)
-          echo "$count"; echo "$count" | grep -q '"input_tokens": *[1-9]' || exit 1
+          W=$(cygpath -u "$WORK"); mkdir -p "$W/feed"; cd "$W/feed"
+          gh release download "$ENGINE_TAG" --repo "$GITHUB_REPOSITORY" --pattern "strata-feed.json*"
+          python -m pip install -q --disable-pip-version-check pefile
+          cat > check.py <<'PYEOF'
+          import hashlib, json, pathlib, subprocess, sys, tarfile
+          import pefile
+          tag, repo = sys.argv[1], sys.argv[2]
+          up = json.load(open(sys.argv[3]))
+          feed = json.load(open("strata-feed.json"))
+          packages = [p for p in feed["shape_engines"]["packages"] if p["shape"] == "q4_lite" and p["backend"] == "cuda"
+                      and p["platform"] == "windows-x86_64" and p["version"] == up["engine"]]
+          assert len(packages) >= 2, packages
+          system = {"kernel32.dll", "advapi32.dll"}
+          driver = {"nvcuda.dll"}                      # the NVIDIA driver installs it
+          bad = False
+          for p in packages:
+              name = p["url"]
+              assert "/" not in name, f"{name}: the feed points outside the release"
+              subprocess.run(["gh", "release", "download", tag, "--repo", repo, "--pattern", name], check=True)
+              h = hashlib.sha256()
+              with open(name, "rb") as f:
+                  while chunk := f.read(1 << 22):
+                      h.update(chunk)
+              assert h.hexdigest() == p["sha256"], f"{name}: not the file the feed names"
+              out = pathlib.Path(p["variant"])
+              with tarfile.open(name) as t:
+                  t.extractall(out, filter="data")
+              pathlib.Path(name).unlink()
+              beside = {f.name.lower() for f in out.glob("*.dll")}
+              print(f"{name}: sha256 ok, needs NVIDIA driver {p['min_driver']['nvidia']} or newer; beside the programs: {sorted(beside)}")
+              for exe in ("strata.exe", "strata-vision.exe"):
+                  pe = pefile.PE(str(out / exe), fast_load=True)
+                  pe.parse_data_directories(directories=[pefile.DIRECTORY_ENTRY["IMAGE_DIRECTORY_ENTRY_IMPORT"]])
+                  needs = {e.dll.decode().lower() for e in pe.DIRECTORY_ENTRY_IMPORT}
+                  extra = needs - beside - system - driver
+                  print(f"  {exe} loads {sorted(needs)} - unexpected: {sorted(extra)}")
+                  bad |= bool(extra)
+          sys.exit(1 if bad else 0)
+          PYEOF
+          python check.py "$ENGINE_TAG" "$GITHUB_REPOSITORY" "$WORK\\engine\\UPSTREAM.json"

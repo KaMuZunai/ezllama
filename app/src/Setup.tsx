@@ -20,11 +20,21 @@ export function Setup({ state, onDone }: { state: SetupState; onDone: () => void
   return (
     <div className="setup">
       <header>
-        <h1>{state.installed ? "Everything is installed" : started ? "Setting up your AI" : "Run an AI on this PC"}</h1>
+        <h1>
+          {state.installed
+            ? "Everything is installed"
+            : state.upgrade
+              ? "Updating the engine"
+              : started
+                ? "Setting up your AI"
+                : "Run an AI on this PC"}
+        </h1>
         <p className="lede">
           {state.installed
             ? "The model is on this PC and ready to load."
-            : "ezllama installs Qwen4 35B, a model that chats, writes code and reads pictures. It runs on your graphics card, and nothing you type leaves this PC."}
+            : state.upgrade
+              ? "This version answers about one and a half times as fast. The model you downloaded is kept; getting it ready for the new engine takes a few minutes."
+              : "ezllama installs Qwen4 35B, a model that chats, writes code and reads pictures. It runs on your graphics card, and nothing you type leaves this PC."}
         </p>
       </header>
 
